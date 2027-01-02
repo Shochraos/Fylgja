@@ -1,5 +1,6 @@
 import { FlagIcon, PlusIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
@@ -103,7 +104,9 @@ function EventRow({ event, onEdit }: { readonly event: PlannedEvent; readonly on
             <FlagIcon aria-hidden="true" strokeWidth={1.75} className="size-4 text-chart-5" />
           </ItemMedia>
           <ItemContent>
-            <ItemTitle>{event.name}</ItemTitle>
+            <ItemTitle>
+              <FullText>{event.name}</FullText>
+            </ItemTitle>
             <ItemDescription>
               {formatFullDay(day, locale)}
               {event.repeat === 'yearly' ? ' · yearly' : ''}

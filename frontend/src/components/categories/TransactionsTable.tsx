@@ -1,4 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { FullText } from '@/components/FullText';
 import { GoalPicker } from '@/components/goals/GoalPicker';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -8,6 +9,7 @@ import { formatDay } from '@/lib/format';
 import { type GoalTagging, goalsFor } from '@/lib/goal-tagging';
 import { useLocale } from '@/lib/locale';
 import { useShownChange } from '@/lib/shown-amount';
+import { dayOf, descriptionOf, entryKey } from '@/lib/transaction-entry';
 import { cn } from '@/lib/utils';
 import { CategoryCell } from './CategoryCell';
 
@@ -16,17 +18,14 @@ import { CategoryCell } from './CategoryCell';
 // and category columns hide and their content moves into the description cell,
 // so the table keeps its table semantics at every width. Pending entries carry
 // an outline "Pending" badge and offer neither a checkbox nor a category
-// (ruling 13). `CategoryCell` holds what a booked row shows of its category. While the
+// (ruling 13). A click on a row opens its details, as its description does for
+// the keyboard. `CategoryCell` holds what a booked row shows of its category. While the
 // user has an active goal that takes bookings, a goal column stands beside it.
 
-/** A row's key: a booking's ID, or a pending entry's account and position. */
-export function entryKey(entry: TransactionEntry): string {
-  return entry.kind === 'booked' ? entry.id : `pending-${entry.account.id}-${entry.position}`;
-}
-
-/** The date a row shows: a pending entry without a booking date shows its value date. */
-function dayOf(entry: TransactionEntry): string | null {
-  return entry.bookingDate ?? entry.valueDate;
+/** Whether `row` holds a part of the text the user has selected. */
+function holdsSelection(row: Element): boolean {
+  const selection = getSelection();
+  return selection !== null && !selection.isCollapsed && selection.containsNode(row, true);
 }
 
 interface TransactionsTableProps {
@@ -47,6 +46,8 @@ interface TransactionsTableProps {
   readonly onCreate: (entry: BookedEntry, name: string) => void;
   /** Makes a booked row's automatic category the user's own. */
   readonly onConfirm: (entry: BookedEntry) => void;
+  /** Opens the entry's details. */
+  readonly onOpen: (entry: TransactionEntry) => void;
   /** Whether a write on the booking's category runs. */
   readonly saving: (booking: string) => boolean;
   /** `null` leaves the goals out. */
@@ -71,6 +72,7 @@ export function TransactionsTable({
   onPick,
   onCreate,
   onConfirm,
+  onOpen,
   saving,
   tagging,
   onFocusRow,
@@ -124,6 +126,7 @@ export function TransactionsTable({
             onPick={onPick}
             onCreate={onCreate}
             onConfirm={onConfirm}
+            onOpen={onOpen}
             saving={saving}
             tagging={tagging}
             onFocusRow={onFocusRow}
@@ -150,6 +153,7 @@ interface EntryRowProps {
   readonly onPick: (entry: BookedEntry, category: Category | null) => void;
   readonly onCreate: (entry: BookedEntry, name: string) => void;
   readonly onConfirm: (entry: BookedEntry) => void;
+  readonly onOpen: (entry: TransactionEntry) => void;
   readonly saving: (booking: string) => boolean;
   readonly tagging: GoalTagging | null;
   readonly onFocusRow: (booking: string) => void;
@@ -165,6 +169,7 @@ function EntryRow({
   onPick,
   onCreate,
   onConfirm,
+  onOpen,
   saving,
   tagging,
   onFocusRow,
@@ -177,7 +182,7 @@ function EntryRow({
   const signed = useShownChange();
   const day = dayOf(entry);
   const date = day === null ? null : formatDay(day, locale, today);
-  const description = entry.description ?? 'No description';
+  const description = descriptionOf(entry);
   const pending = entry.kind === 'pending';
   const rises = BigInt(entry.amountMinor) > 0n;
   const row = date === null ? description : `${description}, ${date}`;
@@ -206,7 +211,16 @@ function EntryRow({
     );
 
   return (
-    <TableRow data-state={selected ? 'selected' : undefined}>
+    <TableRow
+      data-state={selected ? 'selected' : undefined}
+      className="cursor-pointer"
+      onClick={({ target, currentTarget }) => {
+        // React also hands on the clicks in a picker that the row opened, which stands elsewhere in the page.
+        if (!(target instanceof Element) || !currentTarget.contains(target)) return;
+        if (target.closest('button') !== null || holdsSelection(currentTarget)) return;
+        onOpen(entry);
+      }}
+    >
       <TableCell className="w-px">
         {pending ? null : (
           <Checkbox aria-label={`Select ${row}`} checked={selected} onCheckedChange={(checked) => onSelect(checked === true)} />
@@ -217,7 +231,15 @@ function EntryRow({
       </TableCell>
       <TableCell className="w-full max-w-0">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium">{description}</span>
+          <button
+            type="button"
+            data-details={entryKey(entry)}
+            aria-haspopup="dialog"
+            className="min-w-0 cursor-pointer rounded-sm text-left"
+            onClick={() => onOpen(entry)}
+          >
+            <FullText className="font-medium">{description}</FullText>
+          </button>
           {pending ? (
             <Badge variant="outline" className="shrink-0">
               Pending
@@ -258,7 +280,7 @@ function EntryRow({
 function MetaLine({ date, account }: { readonly date: string | null; readonly account: string | null }) {
   if (date === null && account === null) return null;
   return (
-    <div className="truncate text-xs text-muted-foreground">
+    <FullText className="text-xs text-muted-foreground">
       {date === null ? null : (
         <span className="tabular-nums @2xl/card:hidden">
           {date}
@@ -266,6 +288,6 @@ function MetaLine({ date, account }: { readonly date: string | null; readonly ac
         </span>
       )}
       {account}
-    </div>
+    </FullText>
   );
 }

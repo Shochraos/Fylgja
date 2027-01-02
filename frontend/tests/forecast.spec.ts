@@ -1143,6 +1143,8 @@ test.describe('day dialog', () => {
       amountMinor: '-100',
       currency: 'EUR',
       description: `Testkiosk ${index + 1}`,
+      counterparty: null,
+      bankReference: null,
       categoryId: null,
       categorySource: null,
       suggestedCategoryId: null,

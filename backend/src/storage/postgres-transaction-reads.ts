@@ -18,6 +18,8 @@ export interface BookedRow {
   readonly amountMinor: bigint;
   readonly currency: string;
   readonly description: string | null;
+  readonly counterparty: string | null;
+  readonly bankReference: string | null;
   readonly categoryId: string | null;
   readonly categorySource: AssignmentSource | null;
   readonly suggestedCategoryId: string | null;
@@ -33,6 +35,7 @@ export interface PendingRow {
   readonly amountMinor: bigint;
   readonly currency: string;
   readonly description: string | null;
+  readonly bankReference: string | null;
 }
 
 export type TransactionEntry = ({ readonly kind: 'booked' } & BookedRow) | ({ readonly kind: 'pending' } & PendingRow);
@@ -77,6 +80,8 @@ interface EntryRow {
   readonly amountMinor: string;
   readonly currency: string;
   readonly description: string | null;
+  readonly counterparty: string | null;
+  readonly bankReference: string | null;
   readonly categoryId: string | null;
   readonly categorySource: AssignmentSource | null;
   readonly suggestedCategoryId: string | null;
@@ -114,6 +119,7 @@ function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
     select 0 as kind, ${bookings.accountId} as account_id, ${accountDisplayName()} as account_name, ${bookings.id} as id,
       null::integer as position, ${bookings.bookingDate} as booking_date, ${bookings.valueDate} as value_date,
       ${bookings.amountMinor} as amount_minor, ${bookings.currency} as currency, ${bookings.description} as description,
+      ${bookings.counterparty} as counterparty, ${bookings.bankReference} as bank_reference,
       ${bookingCategories.categoryId} as category_id, ${bookingCategories.source} as category_source,
       case when ${bookingCategories.categoryId} is null then ${categorySuggestions.categoryId} end as suggested_category_id,
       ${goalBookings.goalId} as goal_id, ${goalBookings.source} as goal_source,
@@ -127,7 +133,7 @@ function entriesOf(userId: string, ids: readonly string[], today: string): SQL {
     union all
     select 1, ${pendingBookings.accountId}, ${accountDisplayName()}, null::text, ${pendingBookings.position},
       ${pendingBookings.bookingDate}, ${pendingBookings.valueDate}, ${pendingBookings.amountMinor}, ${pendingBookings.currency},
-      ${pendingBookings.description}, null::uuid, null::text, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
+      ${pendingBookings.description}, null::text, ${pendingBookings.bankReference}, null::uuid, null::text, null::uuid, null::uuid, null::text, ${pendingEntryDay(today)}
     from ${pendingBookings}
     inner join ${accounts} on ${syncedPendingAccount()}
     where ${inArray(pendingBookings.accountId, [...ids])}`;
@@ -162,7 +168,7 @@ const orders: Record<TransactionSort, SQL> = {
 };
 
 function entryOf(row: EntryRow): TransactionEntry {
-  const { accountId, accountName, bookingDate, valueDate, currency, description } = row;
+  const { accountId, accountName, bookingDate, valueDate, currency, description, bankReference } = row;
   const amountMinor = BigInt(row.amountMinor);
   if (row.kind === 1)
     return {
@@ -175,6 +181,7 @@ function entryOf(row: EntryRow): TransactionEntry {
       amountMinor,
       currency,
       description,
+      bankReference,
     };
   return {
     kind: 'booked',
@@ -186,6 +193,8 @@ function entryOf(row: EntryRow): TransactionEntry {
     amountMinor,
     currency,
     description,
+    counterparty: row.counterparty,
+    bankReference,
     categoryId: row.categoryId,
     categorySource: row.categorySource,
     suggestedCategoryId: row.suggestedCategoryId,
@@ -198,6 +207,7 @@ async function pageOf(tx: Transaction, userId: string, ids: readonly string[], q
     select entries.kind, entries.account_id::text as "accountId", entries.account_name as "accountName", entries.id,
       entries.position, entries.booking_date::text as "bookingDate", entries.value_date::text as "valueDate",
       entries.amount_minor::text as "amountMinor", entries.currency::text as currency, entries.description,
+      entries.counterparty, entries.bank_reference as "bankReference",
       entries.category_id::text as "categoryId", entries.category_source as "categorySource",
       entries.suggested_category_id::text as "suggestedCategoryId", entries.goal_id::text as "goalId", entries.goal_source as "goalSource"
     from (${entriesOf(userId, ids, query.today)}) as entries

@@ -1,4 +1,5 @@
 import { type Ref, useId } from 'react';
+import { FullText } from '@/components/FullText';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item';
@@ -39,12 +40,16 @@ export function GoalBookingRow({ booking, countedMinor, onAction, busy, running,
     <li aria-labelledby={titleId}>
       <Item size="dense">
         <ItemContent>
-          <ItemTitle id={titleId}>{description}</ItemTitle>
+          <ItemTitle id={titleId}>
+            <FullText>{description}</FullText>
+          </ItemTitle>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <ItemDescription>
-              <span className="whitespace-nowrap">{day}</span>
-              {'\u00a0· '}
-              {booking.account.displayName}
+            <ItemDescription clamp={false} className="min-w-0">
+              <FullText lines={2}>
+                <span className="whitespace-nowrap">{day}</span>
+                {'\u00a0· '}
+                {booking.account.displayName}
+              </FullText>
             </ItemDescription>
             {automatic ? <Badge variant="outline">Automatic</Badge> : null}
           </div>

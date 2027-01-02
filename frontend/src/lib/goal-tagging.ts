@@ -52,11 +52,12 @@ function changes(tag: TaggableBooking['goal'], goal: Goal | null): boolean {
 
 /**
  * `null` when the user has no active goal that takes bookings or the goals cannot be read, and `undefined` until the
- * first read of the goals has answered or failed. A later try keeps `null`, so the table stays while it runs.
+ * first read of the goals has answered or failed. A later try keeps `null`, so the table stays while it runs. `onTagged`
+ * gets each saved tag.
  */
-export function useGoalTagging(): GoalTagging | null | undefined {
+export function useGoalTagging(onTagged?: (tag: GoalTag) => void): GoalTagging | null | undefined {
   const read = useGoals();
-  const write = useTagBookings();
+  const write = useTagBookings(onTagged);
   const unsettled = useUnsettledTags();
   const goals = read.data;
   if (goals === undefined) return read.failureCount === 0 && !read.isFetched ? undefined : null;

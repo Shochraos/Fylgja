@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -173,7 +174,9 @@ function HistorySelect({ history, change, inactive }: HistorySelectProps) {
         }}
       >
         <SelectTrigger id={id} aria-labelledby={`${labelId} ${id}`} className="w-full">
-          <SelectValue />
+          <FullText>
+            <SelectValue />
+          </FullText>
         </SelectTrigger>
         <SelectContent>
           {histories.map((value) => (
@@ -254,8 +257,8 @@ function TrendAccount({ account, checked, inactive, onToggle }: TrendAccountProp
         onCheckedChange={(state) => onToggle(account.id, state === true)}
       />
       {/* A plain label: the account name reads as a choice in regular weight, below the medium-weight legend. */}
-      <label htmlFor={id} className="min-w-0 flex-1 truncate text-sm group-data-[disabled=true]/field:opacity-50">
-        {account.displayName}
+      <label htmlFor={id} className="min-w-0 flex-1 text-sm group-data-[disabled=true]/field:opacity-50">
+        <FullText>{account.displayName}</FullText>
       </label>
       {account.balance === null ? null : (
         <span id={balanceId} className="text-xs text-muted-foreground tabular-nums">

@@ -1,5 +1,6 @@
 import { CheckIcon, EllipsisIcon, RotateCcwIcon, Undo2Icon, XIcon } from 'lucide-react';
 import { type RefObject, useId, useLayoutEffect, useRef } from 'react';
+import { FullText } from '@/components/FullText';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { Button } from '@/components/ui/button';
@@ -113,8 +114,8 @@ function PaymentRow({ payment, currency, onChoose }: PaymentRowProps) {
     <li aria-labelledby={titleId}>
       <Item size="dense">
         <ItemContent>
-          <ItemTitle id={titleId} title={name}>
-            {dismissed ? <span className="block truncate text-muted-foreground">{name}</span> : name}
+          <ItemTitle id={titleId}>
+            <FullText className={cn(dismissed && 'text-muted-foreground')}>{name}</FullText>
           </ItemTitle>
           <ItemDescription>{paymentLine(payment)}</ItemDescription>
         </ItemContent>

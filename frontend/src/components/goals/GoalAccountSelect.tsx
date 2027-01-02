@@ -1,3 +1,4 @@
+import { FullText } from '@/components/FullText';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { GoalAccount } from '@/lib/goal-accounts';
@@ -20,7 +21,9 @@ export function GoalAccountSelect({ id, accounts, value, onChange, noneLabel }: 
       <FieldLabel htmlFor={id}>Account</FieldLabel>
       <Select value={value ?? ''} onValueChange={onChange} disabled={none}>
         <SelectTrigger id={id} className="w-full">
-          <SelectValue placeholder={none ? noneLabel : 'Choose an account'} />
+          <FullText>
+            <SelectValue placeholder={none ? noneLabel : 'Choose an account'} />
+          </FullText>
         </SelectTrigger>
         <SelectContent>
           {accounts.map((account) => (

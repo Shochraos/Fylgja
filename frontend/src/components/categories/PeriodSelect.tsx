@@ -1,4 +1,5 @@
 import { type FormEvent, useId, useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -47,7 +48,9 @@ export function PeriodSelect({ choice, today, onChange }: PeriodSelectProps) {
         <div ref={anchor}>
           <Select value={selectValueOf(choice)} onValueChange={choose}>
             <SelectTrigger aria-label={`Period: ${shownText}`} size="sm" className="max-w-56">
-              <SelectValue>{shownText}</SelectValue>
+              <FullText>
+                <SelectValue>{shownText}</SelectValue>
+              </FullText>
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {recentMonths(today).map((month) => (

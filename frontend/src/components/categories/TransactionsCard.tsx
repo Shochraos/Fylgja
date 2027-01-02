@@ -6,6 +6,7 @@ import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { CardContent, CardFooter } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useArrival } from '@/hooks/use-arrival';
+import { useOpenTransaction } from '@/hooks/use-open-transaction';
 import { useRowFocus } from '@/hooks/use-row-focus';
 import { reasonOf } from '@/lib/api-errors';
 import { assignedRow, useCategoryAssignment } from '@/lib/assignment-undo';
@@ -27,11 +28,13 @@ import { useMe } from '@/lib/session';
 import { type Coverage, coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import { type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
+import { entryKey } from '@/lib/transaction-entry';
 import { type AccountGroup, AccountSwitcher, accountGroups } from './AccountSwitcher';
 import { BulkActionBar } from './BulkActionBar';
 import { EmptyBlock, NoOwnAccounts, NotSyncedYet } from './CategoryEmpty';
 import { CoverageNote } from './CoverageNote';
 import { PeriodSelect } from './PeriodSelect';
+import { TransactionDialog } from './TransactionDialog';
 import { TransactionFilters } from './TransactionFilters';
 import { pageCount, TransactionsPager } from './TransactionsPager';
 import { TransactionsTable } from './TransactionsTable';
@@ -43,6 +46,7 @@ import { TransactionsTable } from './TransactionsTable';
 // page 1 and clears the selection. Pages hold 25 rows, 40 with compact tables
 // (ruling 7); the size step makes that 10 or 50, and a set height 50. Without
 // the spending charts on the page, the card shows the page's period select itself.
+// A row opens its details, where its category and goal can be set too.
 
 interface TransactionsCardProps {
   /** The overview the page already read: the accounts to choose from and their sync coverage. */
@@ -158,8 +162,9 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
     limit: size,
   });
   const categories = useCategories();
+  const details = useOpenTransaction(transactions.data?.transactions);
   // The table waits for the goals, so its goal column never comes in late.
-  const tagging = useGoalTagging();
+  const tagging = useGoalTagging(details.onTagged);
   const heading = useRef<HTMLHeadingElement>(null);
   // The page ends the visit as soon as the table has started, while the heading stays in view until the user acts.
   const [arriving] = useState(sorting);
@@ -185,7 +190,23 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
   // A page past the end shows no rows until the last page is read, so the focus waits.
   const rowless = !listed || (answer.transactions.length === 0 && awaiting);
   const rowFocus = useRowFocus(heading, rowless ? undefined : booked.map(({ id }) => id));
-  const assignment = useCategoryAssignment(categories.data?.categories ?? [], rowFocus.focusFirst);
+  // The dialog keeps the focus among its own controls, apart from the rows behind it.
+  const detailsTitle = useRef<HTMLHeadingElement>(null);
+  const opened = details.entry;
+  const detailsFocus = useRowFocus(detailsTitle, opened?.kind === 'booked' ? [opened.id] : []);
+  const detailsOpen = useRef(false);
+  // Where the opened booking stands among the listed ones, or stood last.
+  const place = useRef(0);
+  useEffect(() => {
+    detailsOpen.current = details.open;
+    const index = opened === null ? -1 : booked.findIndex(({ id }) => id === entryKey(opened));
+    if (index !== -1) place.current = index;
+  });
+  const assignment = useCategoryAssignment(
+    categories.data?.categories ?? [],
+    (bookings) => (detailsOpen.current ? detailsFocus : rowFocus).focusFirst(bookings),
+    details.onAssigned,
+  );
   // The not synced empty state names the synced days itself; the warning line sits only above rows or a filter's own empty text.
   const notSyncedEmpty = filter === 'all' && search.trim() === '' && covered.state === 'partial';
   const warns = listed && (answer.transactions.length > 0 || (!awaiting && !notSyncedEmpty));
@@ -198,19 +219,27 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
     setSelected(new Set());
     heading.current?.focus();
   };
-  // A write on one row can take its control away, and with a filter the row too.
-  const confirmOne = (entry: BookedEntry) => {
-    rowFocus.follow(entry.id, assignment.confirm([assignedRow(entry)]));
+  /** The writes on one booking. Each can take its control away, and in the table with a filter the row too. */
+  const writesFrom = ({ follow }: typeof rowFocus) => {
+    const onConfirm = (entry: BookedEntry) => follow(entry.id, assignment.confirm([assignedRow(entry)]));
+    return {
+      onConfirm,
+      onPick: (entry: BookedEntry, category: Category | null) => {
+        if ((category?.id ?? null) !== entry.categoryId) follow(entry.id, assignment.move([assignedRow(entry)], category));
+        // Choosing the category that an automatic row already has confirms it (ruling 19).
+        else if (automaticSource(entry.categorySource) !== undefined) onConfirm(entry);
+      },
+      onCreate: (entry: BookedEntry, name: string) => follow(entry.id, assignment.create([assignedRow(entry)], name)),
+    };
   };
-  const pickOne = (entry: BookedEntry, category: Category | null) => {
-    if ((category?.id ?? null) === entry.categoryId) {
-      // Choosing the category that an automatic row already has confirms it (ruling 19).
-      if (automaticSource(entry.categorySource) !== undefined) confirmOne(entry);
-      return;
-    }
-    rowFocus.follow(entry.id, assignment.move([assignedRow(entry)], category));
+  /** After the dialog has closed: the description that opened it, else the row that took its place. */
+  const leaveDetails = () => {
+    if (opened === null) return;
+    const key = entryKey(opened);
+    const opener = heading.current?.closest('section')?.querySelector<HTMLElement>(`[data-details="${CSS.escape(key)}"]`);
+    if (opener) opener.focus();
+    else rowFocus.focusAround(key, place.current);
   };
-  const createOne = (entry: BookedEntry, name: string) => rowFocus.follow(entry.id, assignment.create([assignedRow(entry)], name));
   // A bulk assignment that went through clears the selection; the bar goes, so the focus moves to the heading.
   const afterBulk = (outcome: { readonly failed: number } | null) => {
     if (outcome !== null && outcome.failed === 0) clearSelection();
@@ -269,9 +298,8 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
               showAccount={account === null}
               selected={selected}
               onSelect={setSelected}
-              onPick={pickOne}
-              onCreate={createOne}
-              onConfirm={confirmOne}
+              {...writesFrom(rowFocus)}
+              onOpen={details.show}
               saving={assignment.saving}
               tagging={tagging}
               onFocusRow={(booking) => rowFocus.focusFirst([booking])}
@@ -297,6 +325,21 @@ function Transactions({ groups, range, today, sizes, periodSelect, sorting, onSo
         </CardContent>
       ) : (
         <Loading />
+      )}
+      {opened === null ? null : (
+        <TransactionDialog
+          entry={opened}
+          open={details.open}
+          onOpenChange={details.setOpen}
+          categories={categories.data?.categories ?? []}
+          today={today}
+          busy={assignment.saving(entryKey(opened))}
+          {...writesFrom(detailsFocus)}
+          tagging={tagging ?? null}
+          onGoalGone={() => detailsFocus.focusFirst([entryKey(opened)])}
+          title={detailsTitle}
+          onClosed={leaveDetails}
+        />
       )}
     </CardFrame>
   );

@@ -34,12 +34,15 @@ export function useRowFocus(heading: RefObject<HTMLElement | null>, listed: read
     }
     heading.current?.focus();
   };
+  /** Focuses the booking's control, else that of the row at `index`, where the booking stood, or of the nearest one. */
+  const focusAround = (booking: string, index: number) =>
+    focusNearest([booking, ...(listed ?? []).slice(index), ...(listed ?? []).slice(0, index).reverse()]);
 
   useLayoutEffect(() => {
     const from = followed.current;
     if (from === null || listed === undefined || from.control.isConnected) return;
     followed.current = null;
-    if (focusDropped()) focusNearest([from.booking, ...listed.slice(from.index), ...listed.slice(0, from.index).reverse()]);
+    if (focusDropped()) focusAround(from.booking, from.index);
   });
 
   return {
@@ -62,5 +65,6 @@ export function useRowFocus(heading: RefObject<HTMLElement | null>, listed: read
     },
     /** Focuses the first booking's control, or the heading when that row is not listed. */
     focusFirst: ([first]: readonly string[]) => focusNearest(first === undefined ? [] : [first]),
+    focusAround,
   };
 }

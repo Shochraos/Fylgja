@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { keyedEntries } from '@/lib/forecast-entry-keys';
@@ -89,7 +90,9 @@ function AgendaRow({ entry, day: { booked, cashMinor }, currency }: AgendaRowPro
           </time>
         </ItemMedia>
         <ItemContent>
-          <ItemTitle>{entryName(entry)}</ItemTitle>
+          <ItemTitle>
+            <FullText>{entryName(entry)}</FullText>
+          </ItemTitle>
           {cashMinor === null ? null : (
             <ItemDescription>
               {booked ? 'Balance' : 'Cash after'}: {shown(cashMinor, currency)}

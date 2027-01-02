@@ -1,6 +1,7 @@
 import { CircleCheckIcon } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { FullText } from '@/components/FullText';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -97,7 +98,9 @@ function ImportForm({ accounts }: { readonly accounts: readonly ImportAccount[] 
               }}
             >
               <SelectTrigger id={ids.account} className="w-full">
-                <SelectValue />
+                <FullText>
+                  <SelectValue />
+                </FullText>
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((account) => (

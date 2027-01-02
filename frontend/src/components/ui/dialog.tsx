@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 // `bg-black/10` (as in `sheet`); a `text-lg font-semibold` title; and on close, focus
 // returns to whatever opened the dialog, also when that is not a `DialogTrigger`; the content
 // scrolls inside the viewport less a 1 rem margin, so a short phone screen reaches every button.
+// Added `DialogBackdrop`, the overlay of a dialog with `modal={false}`, for which Radix draws none.
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -26,16 +27,19 @@ function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.C
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
+const overlayClasses =
+  'fixed inset-0 isolate z-50 bg-foreground/30 duration-100 dark:bg-background/60 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0';
+
 function DialogOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  return <DialogPrimitive.Overlay data-slot="dialog-overlay" className={cn(overlayClasses, className)} {...props} />;
+}
+
+/** Dims the page and takes its clicks, which close the dialog. Stands beside `DialogContent`; `open` is the dialog's. */
+function DialogBackdrop({ open }: { readonly open: boolean }) {
   return (
-    <DialogPrimitive.Overlay
-      data-slot="dialog-overlay"
-      className={cn(
-        'fixed inset-0 isolate z-50 bg-foreground/30 duration-100 dark:bg-background/60 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
-        className,
-      )}
-      {...props}
-    />
+    <DialogPortal>
+      <div aria-hidden="true" data-slot="dialog-backdrop" data-state={open ? 'open' : 'closed'} className={overlayClasses} />
+    </DialogPortal>
   );
 }
 
@@ -119,6 +123,7 @@ function DialogDescription({ className, ...props }: React.ComponentProps<typeof 
 
 export {
   Dialog,
+  DialogBackdrop,
   DialogClose,
   DialogContent,
   DialogDescription,

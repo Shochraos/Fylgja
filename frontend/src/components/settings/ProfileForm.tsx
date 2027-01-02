@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/components/ui/card';
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from '@/components/ui/field';
@@ -134,7 +135,9 @@ function ProfileCard({ me }: { readonly me: Me }) {
                       aria-describedby={regionExampleId}
                       className="w-full"
                     >
-                      <SelectValue />
+                      <FullText>
+                        <SelectValue />
+                      </FullText>
                     </SelectTrigger>
                     <SelectContent>
                       {locales.map((locale) => (
@@ -157,7 +160,9 @@ function ProfileCard({ me }: { readonly me: Me }) {
                     }}
                   >
                     <SelectTrigger id={weekTriggerId} aria-labelledby={`${weekLabelId} ${weekTriggerId}`} className="w-full">
-                      <SelectValue />
+                      <FullText>
+                        <SelectValue />
+                      </FullText>
                     </SelectTrigger>
                     <SelectContent>
                       {weekStarts.map((weekStart) => (
