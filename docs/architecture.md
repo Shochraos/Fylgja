@@ -842,7 +842,15 @@ The forecast panel's `MonthlyPayments` moves the focus itself when a choice take
 
 `styles/app.css` holds the design tokens and the seven colour schemes. In `src/`, only it and `lib/colour-schemes.ts` name a scheme.
 
-A category has an exact sRGB colour, `#rrggbb`, which the API stores and every scheme shows unchanged. The `bg-category` utility draws it from a per-element `--category-colour`, with a line in `--category-outline`. For the charts, `components/categories/slice-style.ts` gives each slice its paint, the tint under text and the order in which touching slices paint. `lib/colour-space.ts` converts between hex and the hue, saturation and brightness of the picker, `lib/colour-draft.ts` holds what a form has while the colour is edited, `lib/colour-names.ts` names a colour for screen readers, and `lib/new-category-colour.ts` chooses the colour a new category starts with.
+A category has an exact sRGB colour, `#rrggbb`, which the API stores and every scheme shows unchanged. The `bg-category` utility draws it from a per-element `--category-colour`, with a line in `--category-outline`.
+
+| Module | Responsibility |
+| --- | --- |
+| `components/categories/slice-style.ts` | The paint of a slice in the charts, the tint under text and the order in which touching slices paint. |
+| `lib/colour-space.ts` | Converts between hex and the hue, saturation and brightness of the picker. |
+| `lib/colour-draft.ts` | What a form holds while the colour is edited. |
+| `lib/colour-names.ts` | Names a colour for screen readers. |
+| `lib/new-category-colour.ts` | Chooses the colour that a new category starts with. |
 
 ### Lint and tests
 
