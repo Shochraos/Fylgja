@@ -1,4 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { FullText } from '@/components/FullText';
 import { GoalPicker } from '@/components/goals/GoalPicker';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -217,7 +218,7 @@ function EntryRow({
       </TableCell>
       <TableCell className="w-full max-w-0">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium">{description}</span>
+          <FullText className="font-medium">{description}</FullText>
           {pending ? (
             <Badge variant="outline" className="shrink-0">
               Pending
@@ -258,7 +259,7 @@ function EntryRow({
 function MetaLine({ date, account }: { readonly date: string | null; readonly account: string | null }) {
   if (date === null && account === null) return null;
   return (
-    <div className="truncate text-xs text-muted-foreground">
+    <FullText className="text-xs text-muted-foreground">
       {date === null ? null : (
         <span className="tabular-nums @2xl/card:hidden">
           {date}
@@ -266,6 +267,6 @@ function MetaLine({ date, account }: { readonly date: string | null; readonly ac
         </span>
       )}
       {account}
-    </div>
+    </FullText>
   );
 }

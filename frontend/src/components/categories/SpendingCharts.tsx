@@ -1,5 +1,6 @@
 import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, DiagramSankeyIcon, LayoutPanelLeftIcon } from 'lucide-react';
 import { useId, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -91,7 +92,9 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
                 {currencies.length > 1 && currency !== null ? (
                   <Select value={currency} onValueChange={setChosenCurrency}>
                     <SelectTrigger aria-label={`Currency: ${currency}`} size="sm">
-                      <SelectValue />
+                      <FullText>
+                        <SelectValue />
+                      </FullText>
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
                       {currencies.map((code) => (

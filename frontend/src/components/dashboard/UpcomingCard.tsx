@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowRightIcon } from 'lucide-react';
 import { useId } from 'react';
+import { FullText } from '@/components/FullText';
 import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { Button } from '@/components/ui/button';
@@ -149,8 +150,14 @@ function EntryRow({ entry, currency, account }: EntryRowProps) {
           </time>
         </ItemMedia>
         <ItemContent>
-          <ItemTitle id={titleId}>{entry.name}</ItemTitle>
-          {account === undefined ? null : <ItemDescription>{account}</ItemDescription>}
+          <ItemTitle id={titleId}>
+            <FullText>{entry.name}</FullText>
+          </ItemTitle>
+          {account === undefined ? null : (
+            <ItemDescription clamp={false}>
+              <FullText lines={2}>{account}</FullText>
+            </ItemDescription>
+          )}
         </ItemContent>
         <ItemActions>
           {/* The tone keeps the direction while amounts are hidden, as on the other cards. */}

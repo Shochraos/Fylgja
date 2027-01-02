@@ -1,5 +1,6 @@
 import { PlusIcon } from 'lucide-react';
 import { useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Category } from '@/lib/category-reads';
 import { cn } from '@/lib/utils';
@@ -49,9 +50,7 @@ export function CategoryPicker({ booking, row, category, suggested, categories, 
           ) : (
             <>
               <CategoryMark category={category} />
-              <span title={category.name} className="truncate">
-                {category.name}
-              </span>
+              <FullText>{category.name}</FullText>
             </>
           )}
         </button>

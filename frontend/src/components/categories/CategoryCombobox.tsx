@@ -1,5 +1,6 @@
 import { PlusIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
 import type { Category } from '@/lib/category-reads';
@@ -39,7 +40,7 @@ export function CategoryCombobox({ categories, current, onPick, onCreate }: Cate
   const item = (category: Category) => (
     <CommandItem key={category.id} value={category.id} data-checked={category.id === current} onSelect={() => onPick(category)}>
       <CategoryMark category={category} />
-      <span className="truncate">{category.name}</span>
+      <FullText>{category.name}</FullText>
     </CommandItem>
   );
 

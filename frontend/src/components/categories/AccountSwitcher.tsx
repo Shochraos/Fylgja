@@ -1,4 +1,5 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger } from '@/components/ui/select';
@@ -59,7 +60,7 @@ export function AccountSwitcher({ groups, value, onChange }: AccountSwitcherProp
         </Button>
         <Select value={value ?? allAccounts} onValueChange={(next) => onChange(next === allAccounts ? null : next)}>
           <SelectTrigger aria-label={`Account: ${label}`} className="w-56 min-w-0 shrink @max-2xl/card:flex-1">
-            <span className="truncate">{label}</span>
+            <FullText>{label}</FullText>
           </SelectTrigger>
           <SelectContent position="popper" align="end">
             <SelectItem value={allAccounts}>{allLabel}</SelectItem>

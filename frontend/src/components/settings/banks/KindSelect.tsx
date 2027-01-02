@@ -1,3 +1,4 @@
+import { FullText } from '@/components/FullText';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { KindOption } from '@/lib/account-kinds';
 
@@ -24,7 +25,9 @@ export function KindSelect<K extends string>({ id, options, value, onChange, err
       }}
     >
       <SelectTrigger id={id} className="w-full" aria-invalid={errorId === undefined ? undefined : true} aria-describedby={errorId}>
-        <SelectValue placeholder="Choose a kind" />
+        <FullText>
+          <SelectValue placeholder="Choose a kind" />
+        </FullText>
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (

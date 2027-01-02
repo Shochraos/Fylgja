@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useId } from 'react';
+import { FullText } from '@/components/FullText';
 import { Badge } from '@/components/ui/badge';
 import { CardContent } from '@/components/ui/card';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item';
@@ -120,6 +121,25 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText, below }
     entry.kind === 'booked' && names !== null ? (entry.categoryId === null ? null : (names.get(entry.categoryId) ?? null)) : undefined;
   const parts = metaParts(day === null ? null : formatDay(day, locale, today), showAccount ? entry.account.displayName : null, category);
   const ownDescription = title === undefined || title === entry.description ? null : entry.description;
+  const name = title ?? entry.description ?? 'No description';
+  const details = (
+    <>
+      {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
+      {parts.map(({ key, node }, index) => (
+        <Fragment key={key}>
+          {index === 0 ? null : '\u00a0· '}
+          <span className="whitespace-nowrap">{node}</span>
+        </Fragment>
+      ))}
+      {/* Bank text can be long and without spaces, so it wraps anywhere. */}
+      {ownDescription === null ? null : (
+        <span className="wrap-anywhere">
+          {parts.length === 0 ? null : '\u00a0· '}
+          {ownDescription}
+        </span>
+      )}
+    </>
+  );
 
   return (
     <li aria-labelledby={titleId}>
@@ -127,7 +147,7 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText, below }
         <ItemContent>
           <div className="flex min-w-0 items-center gap-2">
             <ItemTitle id={titleId} className={cn('min-w-0', wrapText && 'overflow-visible wrap-anywhere whitespace-normal')}>
-              {title ?? entry.description ?? 'No description'}
+              {wrapText ? name : <FullText>{name}</FullText>}
             </ItemTitle>
             {entry.kind === 'pending' ? (
               <Badge variant="outline" className="shrink-0">
@@ -136,22 +156,7 @@ function EntryRow({ entry, title, names, showAccount, showDay, wrapText, below }
             ) : null}
           </div>
           {parts.length === 0 && ownDescription === null ? null : (
-            <ItemDescription clamp={!wrapText}>
-              {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
-              {parts.map(({ key, node }, index) => (
-                <Fragment key={key}>
-                  {index === 0 ? null : '\u00a0· '}
-                  <span className="whitespace-nowrap">{node}</span>
-                </Fragment>
-              ))}
-              {/* Bank text can be long and without spaces, so it wraps anywhere. */}
-              {ownDescription === null ? null : (
-                <span className="wrap-anywhere">
-                  {parts.length === 0 ? null : '\u00a0· '}
-                  {ownDescription}
-                </span>
-              )}
-            </ItemDescription>
+            <ItemDescription clamp={false}>{wrapText ? details : <FullText lines={2}>{details}</FullText>}</ItemDescription>
           )}
           {below === null ? null : <div className="mt-1 flex">{below}</div>}
         </ItemContent>
