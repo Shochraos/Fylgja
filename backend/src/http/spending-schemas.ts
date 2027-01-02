@@ -45,6 +45,12 @@ const income = z.object({
   count: z.number().int().nonnegative(),
 });
 
-export const spendingResponse = z.object({ totals: z.array(total), uncategorizedIncome: z.array(income) });
+const transfers = z.object({ accountId: z.guid(), currency: z.string(), netMinor: z.string().regex(/^-?[1-9][0-9]*$/) });
+
+export const spendingResponse = z.object({
+  totals: z.array(total),
+  uncategorizedIncome: z.array(income),
+  transfers: z.array(transfers),
+});
 
 export const monthlySpendingResponse = z.object({ months: z.array(z.object({ month: z.string(), totals: z.array(total) })) });

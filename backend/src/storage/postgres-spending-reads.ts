@@ -1,10 +1,15 @@
 import { and, asc, eq, gte, inArray, lte, type SQLWrapper, sql } from 'drizzle-orm';
-import type { SpendingRow } from '../categories/spending';
+import type { AccountTransfers, SpendingRow } from '../categories/spending';
 import type { Database, Transaction } from './database';
 import { accountAccess, bookingCategories, bookings, categories } from './schema';
 
 export interface MonthSpendingRow extends SpendingRow {
   month: string;
+}
+
+export interface PeriodRows {
+  readonly spending: readonly MonthSpendingRow[];
+  readonly transfers: readonly AccountTransfers[];
 }
 
 export interface SpendingQuery {
@@ -56,6 +61,7 @@ export async function ownedAccounts(tx: Transaction, userId: string): Promise<st
 }
 
 async function bookedRows(tx: Transaction, userId: string, ids: readonly string[], query: SpendingQuery): Promise<MonthSpendingRow[]> {
+  if (ids.length === 0) return [];
   const month = monthOf(bookings.bookingDate);
   const rows = await tx
     .select({ month, currency: bookings.currency, categoryId: categories.id, builtIn: categories.builtIn, ...sums })
@@ -74,11 +80,47 @@ async function bookedRows(tx: Transaction, userId: string, ids: readonly string[
   }));
 }
 
+async function transferRows(
+  tx: Transaction,
+  userId: string,
+  ids: readonly string[],
+  { from, to }: Pick<SpendingQuery, 'from' | 'to'>,
+): Promise<AccountTransfers[]> {
+  if (ids.length === 0) return [];
+  const rows = await tx
+    .select({ accountId: bookings.accountId, currency: bookings.currency, net: sums.net })
+    .from(bookings)
+    .innerJoin(bookingCategories, and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId)))
+    .innerJoin(categories, and(eq(categories.id, bookingCategories.categoryId), eq(categories.userId, userId)))
+    .where(
+      and(
+        eq(categories.builtIn, 'transfer'),
+        inArray(bookings.accountId, [...ids]),
+        gte(bookings.bookingDate, from),
+        lte(bookings.bookingDate, to),
+      ),
+    )
+    .groupBy(bookings.accountId, bookings.currency)
+    .having(sql`sum(${bookings.amountMinor}) <> 0`)
+    .orderBy(asc(bookings.currency), asc(bookings.accountId));
+  return rows.map(({ accountId, currency, net }) => ({ accountId, currency, netMinor: BigInt(net) }));
+}
+
 export class PostgresSpendingReads {
   readonly #db: Database;
 
   constructor(db: Database) {
     this.#db = db;
+  }
+
+  /** The rows of the chosen accounts, and the transfers of every owned account, whatever `query.accounts` chooses. */
+  periodRows(userId: string, query: SpendingQuery): Promise<PeriodRows | 'notFound'> {
+    return this.#db.transaction(async (tx) => {
+      const owned = await ownedAccounts(tx, userId);
+      const ids = chosenAccounts(owned, query.accounts);
+      if (ids === 'notFound') return 'notFound';
+      return { spending: await bookedRows(tx, userId, ids, query), transfers: await transferRows(tx, userId, owned, query) };
+    }, snapshotRead);
   }
 
   monthlyRows(userId: string, query: SpendingQuery): Promise<readonly MonthSpendingRow[] | 'notFound'> {
@@ -88,7 +130,6 @@ export class PostgresSpendingReads {
   async #monthlyRows(tx: Transaction, userId: string, query: SpendingQuery): Promise<readonly MonthSpendingRow[] | 'notFound'> {
     const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
     if (ids === 'notFound') return 'notFound';
-    if (ids.length === 0) return [];
     return bookedRows(tx, userId, ids, query);
   }
 }

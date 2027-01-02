@@ -730,7 +730,7 @@ test.describe('Spending this month', () => {
   const spendingOf =
     (totals: SpendingTotal[]): MockApi[string] =>
     () =>
-      ok({ totals, uncategorizedIncome: [] } satisfies SpendingResponse);
+      ok({ totals, uncategorizedIncome: [], transfers: [] } satisfies SpendingResponse);
 
   test('shows the Share and the Ranking of the Categories page, and opens that page', async ({ page }) => {
     const api = await openDashboard(page, null);

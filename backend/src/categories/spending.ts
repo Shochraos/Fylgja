@@ -24,6 +24,13 @@ export interface UncategorizedIncome {
   count: number;
 }
 
+/** What the bookings in the built-in Transfer category add up to on one account: above 0 when more came in than went out. */
+export interface AccountTransfers {
+  accountId: string;
+  currency: string;
+  netMinor: bigint;
+}
+
 export function spendingTotals(rows: readonly SpendingRow[]): readonly SpendingTotal[] {
   const totals = new Map<string, SpendingTotal>();
   for (const row of rows) {

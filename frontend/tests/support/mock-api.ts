@@ -34,6 +34,7 @@ import {
   fixturePreferences,
   fixtureSpendingTotals,
   fixtureTransactions,
+  fixtureTransfers,
   fixtureUncategorizedIncome,
   fixtureUser,
   fixtureUsers,
@@ -492,10 +493,13 @@ export function categoryApi({
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
       if (refused !== undefined) return refused;
-      const counted = entries(period).filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
+      const listed = entries(period);
+      const counted = listed.filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
       return ok({
         totals: fixtureSpendingTotals(counted, transferId()),
         uncategorizedIncome: fixtureUncategorizedIncome(counted),
+        // Every owned account's, whatever `accounts` chooses.
+        transfers: fixtureTransfers(listed, transferId()),
       } satisfies SpendingResponse);
     },
     'GET /api/spending/monthly': ({ query }) => {

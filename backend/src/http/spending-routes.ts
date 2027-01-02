@@ -21,7 +21,7 @@ export function createSpendingRoutes(context: AppContext) {
       describeRoute({
         summary: 'Show the spending per category and currency of your accounts from one day to another',
         responses: {
-          200: describedJson('Spending per category and the uncategorised inflow', spendingResponse),
+          200: describedJson('Spending per category, the uncategorised inflow and the transfers per account', spendingResponse),
           ...failureResponses(...queryFailures),
         },
       }),

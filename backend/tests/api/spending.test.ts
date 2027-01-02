@@ -36,6 +36,12 @@ interface Income {
   readonly count: number;
 }
 
+interface Transfer {
+  readonly accountId: string;
+  readonly currency: string;
+  readonly netMinor: string;
+}
+
 interface Seeded {
   readonly alice: Reader;
   readonly bob: Reader;
@@ -105,10 +111,8 @@ async function seedSpending(server: ApiServer): Promise<Seeded> {
   const salary = await created(server, alice.userId, 'Salary');
   const rent = await created(server, alice.userId, 'Rent');
   const big = await created(server, alice.userId, 'Big');
-  const transfer = (await app.categories.list(alice.userId)).find((category) => category.builtIn === 'transfer');
-  if (transfer === undefined) throw new Error('no Transfer');
   await assigned(server, alice.userId, [booked[1], booked[2], others[0]], food);
-  await assigned(server, alice.userId, [booked[3]], transfer.id);
+  await assigned(server, alice.userId, [booked[3]], await transferIdOf(server, alice.userId));
   await assigned(server, alice.userId, [booked[5]], salary);
   await assigned(server, alice.userId, [booked[8], booked[9]], rent);
   await assigned(server, alice.userId, [others[2], others[3]], big);
@@ -137,6 +141,18 @@ function income(currency: string, incomeMinor: string, count: number): Income {
   return { currency, incomeMinor, count };
 }
 
+/** The answer's transfers: by currency, then by account ID. */
+function byAccount(transfers: readonly Transfer[]): Transfer[] {
+  const key = ({ currency, accountId }: Transfer) => `${currency} ${accountId}`;
+  return [...transfers].sort((left, right) => (key(left) < key(right) ? -1 : 1));
+}
+
+async function transferIdOf(server: ApiServer, userId: string): Promise<string> {
+  const transfer = (await server.app.categories.list(userId)).find((category) => category.builtIn === 'transfer');
+  if (transfer === undefined) throw new Error('no Transfer');
+  return transfer.id;
+}
+
 function byCategory(totals: readonly Total[]): Total[] {
   return [...totals].sort((left, right) => ((left.categoryId ?? '') < (right.categoryId ?? '') ? -1 : 1));
 }
@@ -163,14 +179,15 @@ describe.skipIf(!databaseAvailable)('spending', () => {
 
   test('a period spends the net total of each own category and the outgoing total of Uncategorized per currency, leaves Transfer out and sums above 2^53 exactly', async () => {
     const server = shared();
-    const { alice, food, salary, big } = await seeded();
+    const { alice, main, food, salary, big } = await seeded();
     const path = '/api/spending?from=2026-11-01&to=2026-12-31';
     const text = await expectOk(server, path, alice);
     expect(text).toContain('"spentMinor":"9007199254740993"');
     const booked = [...byCategory([eur(food, '5800', 3), eur(salary, '-2000', 1), eur(big, '9007199254740993', 2)]), eur(null, '500', 2)];
     const usd = { currency: 'USD', categoryId: null, spentMinor: '700', count: 1 };
     const inflow = [income('EUR', '2500', 1), income('USD', '300', 1)];
-    expect(JSON.parse(text)).toEqual({ totals: [...booked, usd], uncategorizedIncome: inflow });
+    const transfers = [{ accountId: main, currency: 'EUR', netMinor: '-3000' }];
+    expect(JSON.parse(text)).toEqual({ totals: [...booked, usd], uncategorizedIncome: inflow, transfers });
   });
 
   test('monthly answers every month of the range, an empty one with no totals', async () => {
@@ -196,6 +213,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     expect(await body(server, '/api/spending?from=2025-03-01&to=2025-03-31', alice)).toEqual({
       totals: [],
       uncategorizedIncome: [],
+      transfers: [],
     });
   });
 
@@ -211,6 +229,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     expect(await body(server, `/api/spending?from=2026-12-01&to=2026-12-31&accounts=${second},${second},${main}`, alice)).toEqual({
       totals: [...byCategory([eur(food, '2000', 1), eur(rent, '-800', 1)]), eur(null, '400', 1)],
       uncategorizedIncome: [income('EUR', '2500', 1), income('USD', '300', 1)],
+      transfers: [],
     });
   });
 
@@ -236,6 +255,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     expect(await body(server, path, carol)).toEqual({
       totals: [eur(groceries, '7', 2), eur(null, '5', 1)],
       uncategorizedIncome: [income('EUR', '20', 1)],
+      transfers: [],
     });
     expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-12', carol)).toEqual({
       months: [
@@ -263,9 +283,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     await sql`update bookings set currency = 'CHF' where id = ${booked[6] ?? ''}`;
     const salary = await created(server, dave.userId, 'Salary');
     await assigned(server, dave.userId, [booked[3]], salary);
-    const transfer = (await app.categories.list(dave.userId)).find((category) => category.builtIn === 'transfer');
-    if (transfer === undefined) throw new Error('no Transfer');
-    await assigned(server, dave.userId, [booked[4]], transfer.id);
+    await assigned(server, dave.userId, [booked[4]], await transferIdOf(server, dave.userId));
     await seedPending(sql, account, [
       { position: 1, bookingDate: '2026-12-02', valueDate: null, amountMinor: 40n },
       { position: 2, bookingDate: '2026-12-02', valueDate: null, amountMinor: -6n },
@@ -274,10 +292,68 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     const path = '/api/spending?from=2026-12-01&to=2026-12-31';
     const totals = [...byCategory([eur(salary, '-4000', 1)]), eur(null, '700', 1)];
     const inflow = [income('CHF', '100', 1), income('EUR', '3000', 2)];
-    expect(await body(server, path, dave)).toEqual({ totals, uncategorizedIncome: inflow });
+    expect(await body(server, path, dave)).toEqual({
+      totals,
+      uncategorizedIncome: inflow,
+      transfers: [{ accountId: account, currency: 'EUR', netMinor: '9000' }],
+    });
     expect(await body(server, '/api/spending?from=2026-10-01&to=2026-11-30', dave)).toEqual({
       totals: [eur(null, '50', 1)],
       uncategorizedIncome: [],
+      transfers: [],
+    });
+  });
+
+  test('sums the Transfer bookings of each owned account per currency, whatever accounts narrows the totals', async () => {
+    const server = shared();
+    const { app, sql } = server;
+    const erin = await seedReader(app, sql, 'transfer-erin');
+    const frank = await seedReader(app, sql, 'transfer-frank');
+    const giro = await seedAccount(sql, erin, 'transfer-giro');
+    const rainy = await seedAccount(sql, erin, 'transfer-rainy');
+    const even = await seedAccount(sql, erin, 'transfer-even');
+    const viewed = await seedAccount(sql, frank, 'transfer-viewed');
+    await grantViewer(sql, erin.userId, { accountId: viewed });
+    const big = 2n ** 53n;
+    const onGiro = await seedBookings(sql, giro, [
+      { bookingDate: '2026-11-02', amountMinor: big },
+      { bookingDate: '2026-11-03', amountMinor: 1n },
+      { bookingDate: '2026-11-04', amountMinor: -700n },
+      { bookingDate: '2026-11-05', amountMinor: 250n },
+      { bookingDate: '2026-10-31', amountMinor: 40n },
+      { bookingDate: '2026-11-06', amountMinor: -900n },
+    ]);
+    await sql`update bookings set currency = 'USD' where id = ${onGiro[3] ?? ''}`;
+    const onRainy = await seedBookings(sql, rainy, [
+      { bookingDate: '2026-11-02', amountMinor: -big },
+      { bookingDate: '2026-11-30', amountMinor: 600n },
+      { bookingDate: '2026-12-01', amountMinor: -5n },
+    ]);
+    const onEven = await seedBookings(sql, even, [
+      { bookingDate: '2026-11-07', amountMinor: 80n },
+      { bookingDate: '2026-11-08', amountMinor: -80n },
+      // The other side of Giro's 900, still without a category.
+      { bookingDate: '2026-11-06', amountMinor: 900n },
+    ]);
+    const transferId = await transferIdOf(server, erin.userId);
+    await assigned(server, erin.userId, [...onGiro, ...onRainy, ...onEven.slice(0, 2)], transferId);
+    const onViewed = await seedBookings(sql, viewed, [{ bookingDate: '2026-11-09', amountMinor: -333n }]);
+    await assigned(server, frank.userId, onViewed, await transferIdOf(server, frank.userId));
+
+    // An assignment left over from a time when Erin owned the account.
+    await sql`insert into booking_categories (booking_id, user_id, category_id) values (${onViewed[0] ?? ''}, ${erin.userId}, ${transferId})`;
+
+    const transfers = byAccount([
+      { accountId: giro, currency: 'EUR', netMinor: (big + 1n - 700n - 900n).toString() },
+      { accountId: rainy, currency: 'EUR', netMinor: (600n - big).toString() },
+      { accountId: giro, currency: 'USD', netMinor: '250' },
+    ]);
+    const path = '/api/spending?from=2026-11-01&to=2026-11-30';
+    expect(await body(server, path, erin)).toEqual({ totals: [], uncategorizedIncome: [income('EUR', '900', 1)], transfers });
+    expect(await body(server, `${path}&accounts=${giro}`, erin)).toEqual({ totals: [], uncategorizedIncome: [], transfers });
+    expect(await body(server, path, frank)).toMatchObject({ transfers: [{ accountId: viewed, currency: 'EUR', netMinor: '-333' }] });
+    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-11', erin)).toEqual({
+      months: [{ month: '2026-11', totals: [] }],
     });
   });
 

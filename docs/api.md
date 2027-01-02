@@ -702,13 +702,14 @@ What your own accounts spent per category in a period, from booked entries only,
   | `from`, `to` | Both required and both included, at most 366 days. |
   | `accounts` | Accounts you own. Without it the totals cover every account you own. |
 
-- **Answer:** `{ "totals": [{ "currency", "categoryId", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "incomeMinor", "count" }] }`.
+- **Answer:** `{ "totals": [{ "currency", "categoryId", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "incomeMinor", "count" }], "transfers": [{ "accountId", "currency", "netMinor" }] }`.
   - `spentMinor` is the net outflow of a category, so a refund reduces it.
   - `"categoryId": null` is Uncategorized and counts only outgoing bookings.
   - `count` is the number of bookings summed into the total; for Uncategorized only the outgoing ones.
   - `uncategorizedIncome` holds what Uncategorized leaves out: per currency the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency, and it is always present, `[]` when nothing came in.
+  - `transfers` holds, per account you own and currency, the sum of its bookings in Transfer: a positive `netMinor` when more came in than went out. It covers every account you own, also when `accounts` narrows the rest. A sum of zero is left out. It is sorted by currency, then account ID, and it is always present, `[]` without transfers.
 - **Rules:**
-  - Transfer is left out everywhere, and so is a sum of zero. Categorised inflows stay in their category's net.
+  - Transfer is left out of `totals` and `uncategorizedIncome`, and so is a sum of zero. Categorised inflows stay in their category's net.
   - Totals are per currency and never converted.
 - **Refusals:** `notFound` for an account ID you do not own.
 
@@ -717,7 +718,7 @@ What your own accounts spent per category in a period, from booked entries only,
 The same totals for each month of a range.
 
 - **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` as for `GET /api/spending`.
-- **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome`.
+- **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome` and no `transfers`.
 - **Refusals:** `notFound` for an account ID you do not own.
 
 ### Manual banks and accounts

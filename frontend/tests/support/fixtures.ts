@@ -1009,6 +1009,7 @@ export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
 export type SpendingResponse = InferResponseType<Api['api']['spending']['$get'], 200>;
 export type SpendingTotal = SpendingResponse['totals'][number];
 export type UncategorizedIncome = SpendingResponse['uncategorizedIncome'][number];
+export type AccountTransfers = SpendingResponse['transfers'][number];
 export type MonthlySpendingResponse = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
 
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
@@ -1306,4 +1307,22 @@ export function fixtureUncategorizedIncome(entries: readonly TransactionEntry[])
     });
   }
   return [...sums.values()].sort((left, right) => (left.currency < right.currency ? -1 : 1));
+}
+
+/**
+ * What `GET /api/spending` answers as `transfers` for these entries: per account and currency the signed sum of the
+ * bookings in Transfer, zero sums left out, sorted by currency and account ID.
+ */
+export function fixtureTransfers(entries: readonly TransactionEntry[], transferId: string = transferCategoryId): AccountTransfers[] {
+  const sums = new Map<string, AccountTransfers>();
+  for (const entry of entries) {
+    if (entry.kind === 'pending' || entry.categoryId !== transferId) continue;
+    const key = `${entry.currency} ${entry.account.id}`;
+    const net = BigInt(sums.get(key)?.netMinor ?? '0') + BigInt(entry.amountMinor);
+    sums.set(key, { accountId: entry.account.id, currency: entry.currency, netMinor: net.toString() });
+  }
+  return [...sums]
+    .filter(([, { netMinor }]) => netMinor !== '0')
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([, transfers]) => transfers);
 }
