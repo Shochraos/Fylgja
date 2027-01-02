@@ -162,6 +162,8 @@ Each part of a page that loads data needs these states:
 | Empty, first run | The user sees no account at all. Offer Add bank, as the Dashboard and Categories do. Goals links to it, and Forecast says only that it has no forecast. |
 | Error | A destructive `Alert` in place of the content: what failed, that the data is safe, and Try again. Never show raw server or bank text; `lib/auth-messages.ts` holds the fixed messages. |
 
+Changing an option never brings back a loading state. The card keeps its previous figures, with `aria-busy` on its section, until the new answer arrives (`placeholderData` in the read). If the new read fails, the error takes their place. Keep previous figures only where the card's name still fits them: another month in the Cash balance card and another account in an Account card load from the start.
+
 A bank login has one of five sync states (`lib/sync-state.ts`), and a manual bank has its own badge. Each badge has a text, and an icon where it needs attention:
 
 | State | Badge | Usual next action |

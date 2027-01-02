@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -166,14 +166,6 @@ function HistorySelect({ history, change, inactive }: HistorySelectProps) {
   );
 }
 
-/** The overview for the page's counted buckets; the last answer stays while a switch reads it again. */
-function useKeptOverview(options: DashboardViewOptions) {
-  const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
-  const [kept, setKept] = useState(overview.data);
-  if (overview.data !== undefined && overview.data !== kept) setKept(overview.data);
-  return { overview, data: overview.data ?? kept };
-}
-
 interface TrendAccountsProps {
   readonly options: DashboardViewOptions;
   readonly change: Change;
@@ -182,11 +174,11 @@ interface TrendAccountsProps {
 }
 
 function TrendAccounts({ options, change, inactive }: TrendAccountsProps) {
-  const { overview, data } = useKeptOverview(options);
+  const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
   // The trend card reads the same month and accounts, so both share one answer.
   const cash = useCashBalance(todayInBerlin().slice(0, 7), options.trendAccounts);
 
-  if (data === undefined) {
+  if (overview.data === undefined) {
     return overview.isError ? (
       <ErrorAlert
         title="Accounts could not be loaded"
@@ -197,7 +189,8 @@ function TrendAccounts({ options, change, inactive }: TrendAccountsProps) {
       <TrendAccountsSkeleton />
     );
   }
-  const choice = trendChoice(data, options.trendAccounts, cash.data?.currency);
+  // A kept answer belongs to the choice before this one and says nothing about this one's currency.
+  const choice = trendChoice(overview.data, options.trendAccounts, cash.isPlaceholderData ? undefined : cash.data?.currency);
   const toggle = (id: string, on: boolean) => change({ trendAccounts: toggledTrendAccounts(choice, id, on) });
 
   return (

@@ -118,7 +118,11 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
           <FirstRun onAddBank={addBank} />
         </>
       ) : (
-        <DashboardGrid layout={layout} editor={editor} context={{ options, overview: overview.data, onAddBank: addBank, choice }} />
+        <DashboardGrid
+          layout={layout}
+          editor={editor}
+          context={{ options, overview: overview.data, stale: overview.isPlaceholderData, onAddBank: addBank, choice }}
+        />
       )}
       <AddBankDialog
         open={adding}
@@ -138,6 +142,8 @@ function DashboardContent({ options, layout }: DashboardContentProps) {
 interface DashboardCardContext {
   readonly options: DashboardViewOptions;
   readonly overview: Overview;
+  /** `overview` is still the answer from before the last option change. */
+  readonly stale: boolean;
   readonly onAddBank: () => void;
   readonly choice: ChooseAccounts;
 }
@@ -196,7 +202,7 @@ function upcomingLimitOf(cards: readonly LayoutCard[]): number {
  */
 function dashboardCard(
   card: LayoutCard,
-  { options, overview, onAddBank, choice }: DashboardCardContext,
+  { options, overview, stale, onAddBank, choice }: DashboardCardContext,
   items: BoundCardItems,
   upcomingLimit: number,
 ): ReactElement | null {
@@ -204,9 +210,9 @@ function dashboardCard(
     case 'cashBalance':
       return <MonthTrendCard options={options} overview={overview} step={card.step} upcomingLimit={upcomingLimit} />;
     case 'netWorth':
-      return <NetWorthCard options={options} overview={overview} step={card.step} />;
+      return <NetWorthCard options={options} overview={overview} stale={stale} step={card.step} />;
     case 'banks':
-      return <AccountsCard overview={overview} onAddBank={onAddBank} choice={choice} step={card.step} />;
+      return <AccountsCard overview={overview} stale={stale} onAddBank={onAddBank} choice={choice} step={card.step} />;
     case 'comingUp':
       return ownsBankAccount(overview) ? (
         <UpcomingCard overview={overview} trendAccounts={options.trendAccounts} limit={upcomingLimit} />
@@ -215,7 +221,8 @@ function dashboardCard(
       return ownsBankAccount(overview) ? <RecentTransactionsCard overview={overview} step={card.step} /> : null;
     case 'account': {
       const account = items.accounts.get(card.account ?? '');
-      return account === undefined ? null : <AccountCard account={account} step={card.step} />;
+      // Another account starts the card over, so it never shows the balance line of the one before.
+      return account === undefined ? null : <AccountCard key={account.id} account={account} step={card.step} />;
     }
     case 'depot': {
       const depot = items.depots.get(card.depot ?? '');

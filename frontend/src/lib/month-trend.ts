@@ -204,11 +204,20 @@ export type TrendProjection =
       readonly nextIncome: ForecastEntry | null;
     };
 
-/** The projection from the forecast's answers; `null` until the days are read. The next income waits for its own answer. */
-export function trendProjection(days: ForecastDays | undefined, upcoming: ForecastUpcoming | undefined): TrendProjection | null {
-  if (days === undefined) return null;
+/**
+ * The projection of a balance in `currency` from the forecast's answers; `null` until the days are read and when none
+ * are asked for. The next income waits for its own answer. After another choice of accounts the balance and the two
+ * answers arrive one by one, so an answer in another currency than the balance is left out.
+ */
+export function trendProjection(
+  days: ForecastDays | null | undefined,
+  upcoming: ForecastUpcoming | null | undefined,
+  currency: string | null,
+): TrendProjection | null {
+  if (days === undefined || days === null) return null;
   if (days.status === 'notEnoughHistory') return { state: 'notEnoughHistory' };
-  const nextIncome = upcoming?.status === 'ready' ? upcoming.nextIncome : null;
+  if (days.currency !== currency) return null;
+  const nextIncome = upcoming?.status === 'ready' && upcoming.currency === currency ? upcoming.nextIncome : null;
   return { state: 'ready', days: days.days, lowest: days.lowest, nextIncome };
 }
 
