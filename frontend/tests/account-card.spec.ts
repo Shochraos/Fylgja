@@ -71,6 +71,8 @@ function accountEntries(account: { readonly id: string; readonly displayName: st
       amountMinor: String(-1000 - index),
       currency: 'EUR',
       description: `${account.displayName} entry ${index + 1}`,
+      counterparty: null,
+      bankReference: null,
       categoryId: null,
       categorySource: null,
       suggestedCategoryId: null,

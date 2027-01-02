@@ -1045,6 +1045,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-2499',
       currency: 'EUR',
       description: 'Testshop Online',
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'pending',
@@ -1055,6 +1057,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-1250',
       currency: 'EUR',
       description: null,
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'booked',
@@ -1065,6 +1069,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-6418',
       currency: 'EUR',
       description: 'Testmarkt Filiale 12',
+      counterparty: 'Testmarkt GmbH',
+      bankReference: 'TM-0012-4711',
       categoryId: groceriesCategoryId,
       categorySource: 'user',
       suggestedCategoryId: null,
@@ -1079,6 +1085,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '50000',
       currency: 'EUR',
       description: 'Transfer from Alpha Savings Account',
+      counterparty: null,
+      bankReference: null,
       categoryId: transferCategoryId,
       categorySource: 'user',
       suggestedCategoryId: null,
@@ -1093,6 +1101,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-89000',
       currency: 'EUR',
       description: 'Rent December',
+      counterparty: null,
+      bankReference: null,
       categoryId: null,
       categorySource: null,
       suggestedCategoryId: null,
@@ -1107,6 +1117,8 @@ interface MonthlyBooking {
   readonly description: string;
   readonly amountMinor: string;
   readonly categoryId: string | null;
+  readonly counterparty?: string;
+  readonly bankReference?: string;
 }
 
 /**
@@ -1132,7 +1144,15 @@ export const fixtureMonthlyBookings: readonly MonthlyBooking[] = [
   { day: 10, account: everyday, description: 'Rent <Month>', amountMinor: '-89000', categoryId: null },
   { day: 11, account: everyday, description: 'Transfer from Alpha Savings Account', amountMinor: '50000', categoryId: transferCategoryId },
   { day: 11, account: savings, description: 'Transfer to Alpha Everyday Account', amountMinor: '-50000', categoryId: transferCategoryId },
-  { day: 12, account: everyday, description: 'Testmarkt Filiale 12', amountMinor: '-6418', categoryId: groceriesCategoryId },
+  {
+    day: 12,
+    account: everyday,
+    description: 'Testmarkt Filiale 12',
+    amountMinor: '-6418',
+    categoryId: groceriesCategoryId,
+    counterparty: 'Testmarkt GmbH',
+    bankReference: 'TM-0012-4711',
+  },
   { day: 15, account: everyday, description: 'Testkino Ticket', amountMinor: '-2400', categoryId: null },
   { day: 15, account: joint, description: 'Biomarkt Example', amountMinor: '-2675', categoryId: groceriesCategoryId },
   { day: 16, account: everyday, description: 'Burger Example', amountMinor: '-1590', categoryId: eatingOutCategoryId },
@@ -1198,6 +1218,8 @@ function bookingsOf(month: string, today: string): BookedEntry[] {
       amountMinor: line.amountMinor,
       currency: 'EUR',
       description: line.description.replace('<Month>', name),
+      counterparty: line.counterparty ?? null,
+      bankReference: line.bankReference ?? null,
       categoryId: line.categoryId,
       categorySource: line.categoryId === null ? null : 'user',
       suggestedCategoryId: null,
@@ -1218,6 +1240,8 @@ function pendingOf(today: string): PendingEntry[] {
       amountMinor: '-2499',
       currency: 'EUR',
       description: 'Testshop Online',
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'pending',
@@ -1228,6 +1252,8 @@ function pendingOf(today: string): PendingEntry[] {
       amountMinor: '-1250',
       currency: 'EUR',
       description: null,
+      counterparty: null,
+      bankReference: null,
     },
   ];
 }

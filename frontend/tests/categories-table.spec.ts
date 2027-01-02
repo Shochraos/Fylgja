@@ -319,6 +319,8 @@ test.describe('transactions table', () => {
       amountMinor: '-1999',
       currency: 'EUR',
       description: 'Testabo Renewal',
+      counterparty: null,
+      bankReference: null,
     };
     await openPage(page, {
       // As the server: a pending entry counts on today, so it is in every read whose period holds today.

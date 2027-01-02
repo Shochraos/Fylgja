@@ -581,12 +581,14 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
   | `page` | 1 to 10000, default 1. A page past the end answers an empty `transactions`. |
 
 - **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "automatic", "pending" } }`.
-  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+    - `counterparty` is the name of the other party, or `null` when it is unknown. Bookings read before the app stored names have none.
+    - `bankReference` is the reference the bank gave the booking, or `null`.
     - `categoryId` is your own category or `null`.
     - `categorySource` says who set it: `user`, or `payee` or `model` for an [automatic category](#automatic-categories). It is `null` without a category.
     - `suggestedCategoryId` is the category the app suggests, or `null`. It is always `null` while the booking has a category.
     - `goal` is the savings goal it is tagged to as `{ "id", "source" }`, or `null`. `source` is `user`, or `model` or `rule` for an [automatic tag](#automatic-goal-tags).
-  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
+  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference" }`. One of its two dates can be `null`, but not both. `counterparty` is always `null`, because the app stores none for a pending entry.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that have no category, whatever the other parameters are.
 - **Rules:**

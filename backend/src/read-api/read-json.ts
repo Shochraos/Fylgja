@@ -65,12 +65,15 @@ export function recentEntryJson(entry: TransactionEntry) {
   const account = { id: entry.accountId, displayName: entry.accountName };
   const amount = amountJson(entry.amountMinor, entry.currency);
   if (entry.kind === 'pending') {
-    const { position, bookingDate, valueDate, description } = entry;
-    return { kind: entry.kind, account, position, bookingDate, valueDate, ...amount, description };
+    const { position, bookingDate, valueDate, description, bankReference } = entry;
+    // The store keeps no counterparty of a pending entry.
+    return { kind: entry.kind, account, position, bookingDate, valueDate, ...amount, description, counterparty: null, bankReference };
   }
-  const { id, bookingDate, valueDate, description, categoryId, categorySource, suggestedCategoryId, goal } = entry;
+  const { id, bookingDate, valueDate, description, counterparty, bankReference, categoryId, categorySource, suggestedCategoryId, goal } =
+    entry;
+  const texts = { description, counterparty, bankReference };
   const category = { categoryId, categorySource, suggestedCategoryId };
-  return { kind: entry.kind, account, id, bookingDate, valueDate, ...amount, description, ...category, goal };
+  return { kind: entry.kind, account, id, bookingDate, valueDate, ...amount, ...texts, ...category, goal };
 }
 
 export function runJson(run: RunRecord) {
