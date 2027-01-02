@@ -68,8 +68,11 @@ export interface GoalTag {
 
 const tagWriteKey = ['goal-tags'] as const;
 
-/** Tags bookings to a goal as the user's own choice, or takes them off their goals; all of them or none. */
-export function useTagBookings() {
+/**
+ * Tags bookings to a goal as the user's own choice, or takes them off their goals; all of them or none. `onTagged` gets a
+ * saved tag before the lists are read again.
+ */
+export function useTagBookings(onTagged?: (tag: GoalTag) => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: tagWriteKey,
@@ -80,7 +83,10 @@ export function useTagBookings() {
       if (response.status !== 204) throw await apiError(response);
     },
     // Also after a refusal: a booking or the goal may be gone.
-    onSettled: () => readTagsAgain(queryClient),
+    onSettled: (_data, error, tag) => {
+      if (error === null) onTagged?.(tag);
+      return readTagsAgain(queryClient);
+    },
   });
 }
 
