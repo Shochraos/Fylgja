@@ -243,6 +243,12 @@ test.describe('colour picker', () => {
     await picker(page).getByRole('button', { name: 'Reset' }).click();
     await expectPicked(page, 'Magenta, #b977b3');
     await expect(picker(page).getByText(message)).toHaveCount(0);
+    // A right-click can end without a release; the message does not wait for one.
+    await hexField(page).fill('#12');
+    await hexField(page).dispatchEvent('pointerdown', { button: 2, isPrimary: true });
+    await page.keyboard.press('Tab');
+    await expect(hexField(page)).toHaveAccessibleDescription(message);
+    await picker(page).getByRole('button', { name: 'Reset' }).click();
     // The colour it opened with is no change.
     await press(page, 'Save');
     await expect(picker(page)).toHaveCount(0);

@@ -9,7 +9,10 @@ export function useAfterPress(): (work: () => void) => void {
   const waiting = useRef<(() => void) | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const press = () => {
+    const press = (event: PointerEvent) => {
+      // Another button clicks nothing, and its menu can keep the release from the page.
+      if (event.button !== 0) return;
+      clearTimeout(timer);
       pressed.current = true;
     };
     // The click follows the release in the same task.
