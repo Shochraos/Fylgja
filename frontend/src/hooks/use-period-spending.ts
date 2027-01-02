@@ -35,7 +35,7 @@ export interface PeriodSpending {
         readonly categories: readonly Category[];
       }
     | undefined;
-  /** The currency shown, and every currency the period has totals in, or uncategorised income while it has no totals. */
+  /** The currency shown, and every currency the period has totals or uncategorised income in. */
   readonly currency: string | null;
   readonly currencies: readonly string[];
   /** “from 1–18 November”. */
