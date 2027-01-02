@@ -836,7 +836,9 @@ The state of the last run on a goal lies in the query cache (`lib/goal-match.ts`
 
 `hooks/use-opener-focus.ts` returns focus to a dialog's opener. When the opener is gone, `hooks/focus-return.ts` provides the section fallback: the card heading in `BankConnections`, the dashboard's `AccountsCard`, `SingleSignOnSettings`, `UserList`, `CategoryManager` and the forecast panel's `PlannedEvents`, and the Add goal button of the Goals board.
 
-The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended. `TransactionDialog` has a `useRowFocus` of its own. `hooks/use-open-transaction.ts` holds the transaction it shows: the list's entry while the list has it, and after that the last one with the choices saved since. A pending entry stays as it was opened. `hooks/use-escape-by-focus.ts` gives Escape to the dialog or to the toast, whichever has the focus.
+The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
+
+`TransactionsCard` keeps a second `useRowFocus` for the controls in `TransactionDialog`. `hooks/use-open-transaction.ts` holds the transaction it shows: the list's entry while the list has it, and after that the last one with the choices saved since. A pending entry stays as it was opened. `hooks/use-escape-by-focus.ts` gives Escape to the dialog or to the toast, whichever has the focus.
 
 ### Colours
 
