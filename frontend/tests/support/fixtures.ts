@@ -1264,27 +1264,22 @@ export function fixtureEntries(range: { readonly from: string; readonly to: stri
 
 /**
  * What the spending routes answer for `entries`: per currency and category the net outflow and the number of
- * bookings; Uncategorized only from outgoing bookings; Transfer and zero totals left out; with `pending`, the outgoing
- * pending entries as Uncategorized pending totals.
+ * bookings; Uncategorized only from outgoing bookings; pending entries, Transfer and zero totals left out.
  */
-export function fixtureSpendingTotals(
-  entries: readonly TransactionEntry[],
-  { pending, transferId = transferCategoryId }: { readonly pending: boolean; readonly transferId?: string },
-): SpendingTotal[] {
+export function fixtureSpendingTotals(entries: readonly TransactionEntry[], transferId: string = transferCategoryId): SpendingTotal[] {
   const totals = new Map<string, SpendingTotal>();
   for (const entry of entries) {
+    if (entry.kind === 'pending') continue;
     const amount = BigInt(entry.amountMinor);
-    const categoryId = entry.kind === 'booked' ? entry.categoryId : null;
-    if (entry.kind === 'pending' && !pending) continue;
+    const { categoryId } = entry;
     if (categoryId === transferId) continue;
     if (categoryId === null && amount >= 0n) continue;
-    const key = `${entry.currency}/${categoryId}/${entry.kind}`;
+    const key = `${entry.currency}/${categoryId}`;
     const before = totals.get(key);
     const spent = (before === undefined ? 0n : BigInt(before.spentMinor)) - amount;
     totals.set(key, {
       currency: entry.currency,
       categoryId,
-      pending: entry.kind === 'pending',
       spentMinor: spent.toString(),
       count: (before?.count ?? 0) + 1,
     });
@@ -1293,30 +1288,22 @@ export function fixtureSpendingTotals(
 }
 
 /**
- * What `GET /api/spending` answers as `uncategorizedIncome` for these entries, as the server sums it: per currency and
- * kind, the incoming uncategorised bookings and, with `pending`, the incoming pending entries; zero sums left out;
- * sorted by currency, booked before pending.
+ * What `GET /api/spending` answers as `uncategorizedIncome` for these entries, as the server sums it: per currency
+ * the incoming uncategorised bookings; zero sums left out; sorted by currency.
  */
-export function fixtureUncategorizedIncome(
-  entries: readonly TransactionEntry[],
-  { pending }: { readonly pending: boolean },
-): UncategorizedIncome[] {
+export function fixtureUncategorizedIncome(entries: readonly TransactionEntry[]): UncategorizedIncome[] {
   const sums = new Map<string, UncategorizedIncome>();
   for (const entry of entries) {
+    if (entry.kind === 'pending' || entry.categoryId !== null) continue;
     const amount = BigInt(entry.amountMinor);
-    if (entry.kind === 'pending' ? !pending : entry.categoryId !== null) continue;
     if (amount <= 0n) continue;
-    const key = `${entry.currency}/${entry.kind}`;
-    const before = sums.get(key);
+    const before = sums.get(entry.currency);
     const income = (before === undefined ? 0n : BigInt(before.incomeMinor)) + amount;
-    sums.set(key, {
+    sums.set(entry.currency, {
       currency: entry.currency,
-      pending: entry.kind === 'pending',
       incomeMinor: income.toString(),
       count: (before?.count ?? 0) + 1,
     });
   }
-  return [...sums.values()].sort((left, right) =>
-    left.currency < right.currency ? -1 : left.currency > right.currency ? 1 : Number(left.pending) - Number(right.pending),
-  );
+  return [...sums.values()].sort((left, right) => (left.currency < right.currency ? -1 : 1));
 }

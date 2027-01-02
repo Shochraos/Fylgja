@@ -198,7 +198,6 @@ test.describe('shaping', () => {
   const total = (categoryId: string | null, spentMinor: string, change: Partial<SpendingTotal> = {}): SpendingTotal => ({
     currency: 'EUR',
     categoryId,
-    pending: false,
     spentMinor,
     count: 1,
     ...change,
@@ -206,7 +205,6 @@ test.describe('shaping', () => {
   const options = (change: Partial<ShapeOptions> = {}): ShapeOptions => ({
     currency: 'EUR',
     groupSmallShares: false,
-    includePending: false,
     categories,
     ...change,
   });
@@ -249,25 +247,6 @@ test.describe('shaping', () => {
     // Exactly 3 % stays its own slice.
     const edge = shapeSpending([total('groceries', '9700'), total('books', '300')], options({ groupSmallShares: true }));
     expect(edge.slices.map(({ key }) => key)).toEqual(['groceries', 'books']);
-  });
-
-  test('pending entries form their own slice, only when included', () => {
-    const totals = [total('groceries', '7500'), total(null, '2500', { pending: true, count: 2 })];
-    const without = shapeSpending(totals, options());
-    expect(without.totalMinor).toBe(7500n);
-    expect(without.slices.map(({ key }) => key)).toEqual(['groceries']);
-    const included = shapeSpending(totals, options({ includePending: true }));
-    expect(included.totalMinor).toBe(10000n);
-    expect(included.slices.at(-1)).toEqual({
-      key: 'pending',
-      label: 'Pending',
-      categoryId: null,
-      hue: null,
-      kind: 'pending',
-      minor: 2500n,
-      share: 2500,
-      count: 2,
-    });
   });
 
   test('two currencies: one at a time, the largest by default, ties alphabetical', () => {

@@ -1,9 +1,7 @@
 import { and, asc, eq, gte, inArray, lte, type SQLWrapper, sql } from 'drizzle-orm';
 import type { SpendingRow } from '../categories/spending';
 import type { Database, Transaction } from './database';
-import { syncedPendingAccount } from './pending-entry-account';
-import { pendingEntryDay } from './pending-entry-day';
-import { accountAccess, accounts, bookingCategories, bookings, categories, pendingBookings } from './schema';
+import { accountAccess, bookingCategories, bookings, categories } from './schema';
 
 export interface MonthSpendingRow extends SpendingRow {
   month: string;
@@ -13,8 +11,6 @@ export interface SpendingQuery {
   readonly from: string;
   readonly to: string;
   readonly accounts: readonly string[] | undefined;
-  readonly pending: boolean;
-  readonly today: string;
 }
 
 interface SummedRow {
@@ -33,15 +29,13 @@ function monthOf(day: SQLWrapper) {
   return sql<string>`to_char(${day}, 'YYYY-MM')`;
 }
 
-function sums(amount: typeof bookings.amountMinor | typeof pendingBookings.amountMinor) {
-  return {
-    net: sql<string>`sum(${amount})::text`,
-    outgoing: sql<string>`coalesce(sum(${amount}) filter (where ${amount} < 0), 0)::text`,
-    netCount: sql<number>`count(*)::int`,
-    outgoingCount: sql<number>`(count(*) filter (where ${amount} < 0))::int`,
-    incomingCount: sql<number>`(count(*) filter (where ${amount} > 0))::int`,
-  };
-}
+const sums = {
+  net: sql<string>`sum(${bookings.amountMinor})::text`,
+  outgoing: sql<string>`coalesce(sum(${bookings.amountMinor}) filter (where ${bookings.amountMinor} < 0), 0)::text`,
+  netCount: sql<number>`count(*)::int`,
+  outgoingCount: sql<number>`(count(*) filter (where ${bookings.amountMinor} < 0))::int`,
+  incomingCount: sql<number>`(count(*) filter (where ${bookings.amountMinor} > 0))::int`,
+};
 
 function amounts({ net, outgoing, netCount, outgoingCount, incomingCount }: SummedRow) {
   return { netMinor: BigInt(net), outgoingMinor: BigInt(outgoing), netCount, outgoingCount, incomingCount };
@@ -64,7 +58,7 @@ export async function ownedAccounts(tx: Transaction, userId: string): Promise<st
 async function bookedRows(tx: Transaction, userId: string, ids: readonly string[], query: SpendingQuery): Promise<MonthSpendingRow[]> {
   const month = monthOf(bookings.bookingDate);
   const rows = await tx
-    .select({ month, currency: bookings.currency, categoryId: categories.id, builtIn: categories.builtIn, ...sums(bookings.amountMinor) })
+    .select({ month, currency: bookings.currency, categoryId: categories.id, builtIn: categories.builtIn, ...sums })
     .from(bookings)
     .leftJoin(bookingCategories, and(eq(bookingCategories.bookingId, bookings.id), eq(bookingCategories.userId, userId)))
     .leftJoin(categories, and(eq(categories.id, bookingCategories.categoryId), eq(categories.userId, userId)))
@@ -76,26 +70,6 @@ async function bookedRows(tx: Transaction, userId: string, ids: readonly string[
     currency: row.currency,
     categoryId: row.categoryId,
     builtIn: row.builtIn,
-    pending: false,
-    ...amounts(row),
-  }));
-}
-
-async function pendingRows(tx: Transaction, ids: readonly string[], query: SpendingQuery): Promise<MonthSpendingRow[]> {
-  const day = pendingEntryDay(query.today);
-  const rows = await tx
-    .select({ month: monthOf(day), currency: pendingBookings.currency, ...sums(pendingBookings.amountMinor) })
-    .from(pendingBookings)
-    .innerJoin(accounts, syncedPendingAccount())
-    .where(and(inArray(pendingBookings.accountId, [...ids]), gte(day, query.from), lte(day, query.to)))
-    .groupBy(pendingBookings.currency)
-    .orderBy(asc(pendingBookings.currency));
-  return rows.map((row) => ({
-    month: row.month,
-    currency: row.currency,
-    categoryId: null,
-    builtIn: null,
-    pending: true,
     ...amounts(row),
   }));
 }
@@ -115,8 +89,6 @@ export class PostgresSpendingReads {
     const ids = chosenAccounts(await ownedAccounts(tx, userId), query.accounts);
     if (ids === 'notFound') return 'notFound';
     if (ids.length === 0) return [];
-    const booked = await bookedRows(tx, userId, ids, query);
-    if (!query.pending) return booked;
-    return [...booked, ...(await pendingRows(tx, ids, query))];
+    return bookedRows(tx, userId, ids, query);
   }
 }

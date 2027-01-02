@@ -11,14 +11,13 @@ export type { UncategorizedIncome } from './category-reads';
 //
 // Left, top to bottom: income categories largest first (with `groupSmallShares`,
 // those under 3 % of the income total join one Other node), then Uncategorized
-// income, Pending income (only with `includePending`) and From savings. Right:
-// `shape.slices` in Share's order, then Saved.
+// income and From savings. Right: `shape.slices` in Share's order, then Saved.
 
 export interface FlowNode {
   /** Unique within the flow. */
   readonly key: string;
   readonly label: string;
-  readonly kind: 'category' | 'uncategorized' | 'other' | 'pending' | 'total' | 'saved' | 'fromSavings';
+  readonly kind: 'category' | 'uncategorized' | 'other' | 'total' | 'saved' | 'fromSavings';
   /** The category's hue, 0 to 359; `null` for every other kind. */
   readonly hue: number | null;
   /** The amount in minor units, above 0 on every side node. */
@@ -42,7 +41,6 @@ export interface Flow {
 }
 
 export interface FlowOptions {
-  readonly includePending: boolean;
   readonly groupSmallShares: boolean;
 }
 
@@ -63,19 +61,16 @@ function node(
 }
 
 export function shapeFlow(shape: SpendingShape, income: readonly UncategorizedIncome[], options: FlowOptions): Flow {
-  const inflow = (pending: boolean) =>
-    income
-      .filter((item) => item.currency === shape.currency && item.pending === pending)
-      .reduce((total, { incomeMinor }) => total + BigInt(incomeMinor), 0n);
-  const uncategorized = inflow(false);
-  const pending = options.includePending ? inflow(true) : 0n;
+  const uncategorized = income
+    .filter(({ currency }) => currency === shape.currency)
+    .reduce((total, { incomeMinor }) => total + BigInt(incomeMinor), 0n);
 
   // `shape.income` holds categories with a negative net outflow: their income is its absolute value.
   const categories = shape.income
     .map((slice) => node('left', slice.key, slice.label, 'category', -slice.minor, slice.hue))
     .filter(({ minor }) => minor > 0n)
     .sort(byMinorDescending);
-  const incomeMinor = sum(categories) + uncategorized + pending;
+  const incomeMinor = sum(categories) + uncategorized;
   const small = ({ minor }: FlowNode) => options.groupSmallShares && minor * 100n < incomeMinor * smallSharePercent;
   const grouped = sum(categories.filter(small));
 
@@ -87,7 +82,6 @@ export function shapeFlow(shape: SpendingShape, income: readonly UncategorizedIn
     ...categories.filter((category) => !small(category)),
     node('left', 'other', 'Other', 'other', grouped),
     node('left', 'uncategorized', 'Uncategorized', 'uncategorized', uncategorized),
-    node('left', 'pending', 'Pending', 'pending', pending),
     node('left', 'fromSavings', 'From savings', 'fromSavings', shortfallMinor),
   ].filter(({ minor }) => minor > 0n);
   const right = [

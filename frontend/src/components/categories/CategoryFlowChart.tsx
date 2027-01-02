@@ -10,8 +10,8 @@ import { seriesKey, slicePaint } from './slice-style';
 // Flow: the period as a Sankey. Income runs from the left into one Total and
 // out to the spending slices and Saved on the right; From savings fills the left
 // when spending is larger. Nodes keep the flow's order (`sort={false}`). A node
-// takes the colour its slice has in every chart (a category's hue, Uncategorized,
-// Other and Pending muted); Total is muted, Saved `--positive`, From savings
+// takes the colour its slice has in every chart (a category's hue, Uncategorized
+// and Other muted); Total is muted, Saved `--positive`, From savings
 // `--negative`. Widths are whole minor units; amounts shown are formatted from
 // the minor units, or masked. A narrow card names the nodes without amounts.
 
@@ -86,7 +86,6 @@ function nodePaint(node: FlowNode, index: number) {
     case 'category':
     case 'uncategorized':
     case 'other':
-    case 'pending':
       return slicePaint({ kind: node.kind, hue: node.hue }, index);
     case 'total':
       return { fill: `var(--color-${seriesKey(index)})`, fillOpacity: 0.6 };
@@ -160,7 +159,7 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
           }}
           link={(props: SankeyLinkProps) => {
             const outer = props.index < middle ? props.index : middle + 1 + (props.index - middle);
-            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} pending={nodes[outer]?.kind === 'pending'} />;
+            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} />;
           }}
         >
           <ChartTooltip
@@ -234,32 +233,20 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
 
 interface FlowLinkShapeProps extends SankeyLinkProps {
   readonly colour: string;
-  readonly pending: boolean;
 }
 
 /**
  * A link as a band in the colour of its outer node, at 15 % so a label's muted amount over it keeps 4.5:1
- * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link. A Pending band is lighter still,
- * beside its outline-only node (a dashed stroke as wide as the band would cut it into stripes).
+ * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link.
  */
-function FlowLinkShape({
-  sourceX,
-  sourceY,
-  sourceControlX,
-  targetX,
-  targetY,
-  targetControlX,
-  linkWidth,
-  colour,
-  pending,
-}: FlowLinkShapeProps) {
+function FlowLinkShape({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, colour }: FlowLinkShapeProps) {
   return (
     <path
       d={`M${sourceX},${sourceY} C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
       fill="none"
       stroke={colour}
       strokeWidth={Math.max(linkWidth, 1)}
-      strokeOpacity={pending ? 0.1 : 0.15}
+      strokeOpacity={0.15}
     />
   );
 }

@@ -309,7 +309,6 @@ test.describe('Category', () => {
   const total = (spentMinor: string, currency = 'EUR', categoryId = groceries): SpendingTotal => ({
     currency,
     categoryId,
-    pending: false,
     spentMinor,
     count: 1,
   });
@@ -757,16 +756,15 @@ test.describe('Spending this month', () => {
   test('follows the stored options of the Categories page', async ({ page }) => {
     const layout = layoutWith(spendingCard());
     await openDashboard(page, layout, {
-      'GET /api/preferences/views/:page': storedOptions(layout, { categories: { includePending: true, groupSmallShares: false } }),
+      'GET /api/preferences/views/:page': storedOptions(layout, { categories: { groupSmallShares: false } }),
     });
     const card = region(page, title);
     const rows = card.getByRole('listitem');
-    await expect(rows.filter({ hasText: 'Pending' })).toHaveCount(1);
     await expect(rows.filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     await expect(rows.filter({ hasText: 'Other' })).toHaveCount(0);
     const shown = await legend(card);
     await card.getByRole('link', { name: 'Categories' }).click();
-    await expect(chartsPage(page).getByRole('listitem').filter({ hasText: 'Pending' })).toHaveCount(1);
+    await expect(chartsPage(page).getByRole('listitem').filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     expect(await legend(chartsPage(page))).toEqual(shown);
   });
 
@@ -782,7 +780,7 @@ test.describe('Spending this month', () => {
   for (const width of [1440, 390]) {
     test(`at ${width} px a six-digit total fits inside the ring at every size, here and on the Categories page`, async ({ page }) => {
       const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
-      const totals = [{ currency: 'EUR', categoryId: housing, pending: false, spentMinor: '12345678', count: 1 }];
+      const totals = [{ currency: 'EUR', categoryId: housing, spentMinor: '12345678', count: 1 }];
       const { categories } = fixtureDefaultLayouts;
       // The last one is the smallest height the card may have, which counts on the wide grid only.
       const sizes = [{ step: 0 }, { step: 1 }, { step: 2 }, { step: 1, h: 1 }];
@@ -829,7 +827,7 @@ test.describe('Spending this month', () => {
     await expect(card.getByRole('tab')).toHaveCount(0);
 
     const groceries = fixtureCategories.categories.find(({ name }) => name === 'Groceries')?.id ?? '';
-    totals = [{ currency: 'EUR', categoryId: groceries, pending: false, spentMinor: '-2500', count: 1 }];
+    totals = [{ currency: 'EUR', categoryId: groceries, spentMinor: '-2500', count: 1 }];
     await page.reload();
     await expect(card.getByText('Nothing spent from 1–14 December', { exact: true }).first()).toBeVisible();
     await card.getByRole('tab', { name: 'Ranking' }).click();

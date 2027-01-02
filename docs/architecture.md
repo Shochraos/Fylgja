@@ -198,10 +198,10 @@ The share change, the revoke and `postgres-account-detach.ts` call `postgres-own
 | `postgres-sorting-reads.ts` | What a sorting run decides on: the categories chosen by hand and the bookings without a category or a refusal, on accounts the user owns. Also the sorting state for the API, and the newest bank read or import. |
 | `postgres-sorting-writes.ts` | Stores a run, at most 1,000 rows per statement: it adds automatic categories, replaces the user's `category_suggestions` and records the outcome in `category_sorting`. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. Also the switch, which deletes the suggestions when it goes off. |
 | `postgres-sorting-locks.ts` | The locks of both writes, see [Lock order](#lock-order). |
-| `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns. |
+| `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns, from booked entries only. |
 | `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the source of each category, the suggestion, the count per filter and the month's uncategorised count. |
-| `pending-entry-day.ts` | Places every pending entry on today for both reads, whatever date the bank gave it. |
-| `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of both reads and of the net worth reads, because no sync replaces them any more. |
+| `pending-entry-day.ts` | Places every pending entry on today for the transaction reads, whatever date the bank gave it. |
+| `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of the transaction reads and of the net worth reads, because no sync replaces them any more. |
 | `postgres-booking-export.ts` | The booked bookings of the accounts a user owns or co-owns, with that user's own category names. |
 
 ### Net worth and forecast reads

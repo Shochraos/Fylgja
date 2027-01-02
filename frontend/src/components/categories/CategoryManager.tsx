@@ -40,7 +40,7 @@ type Figures = (categoryId: string | null) => string | undefined;
 
 /** This month's figures per category as “<count> this month · <amount>” in the month's main currency. */
 function useMonthFigures(): Figures {
-  const month = useSpending(monthDays(todayInBerlin().slice(0, 7)), { pending: false });
+  const month = useSpending(monthDays(todayInBerlin().slice(0, 7)));
   // The page reads the overview with these buckets already; nothing is spent yet when there are no totals.
   const overview = useOverview({ investments: true, liabilities: true });
   const shown = useShownAmount();
@@ -49,9 +49,7 @@ function useMonthFigures(): Figures {
   const currency = chooseCurrency(totals) ?? (overview.data === undefined ? undefined : ownedBankAccounts(overview.data)[0]?.currency);
   if (currency === undefined) return () => undefined;
   return (categoryId) => {
-    const total: SpendingTotal | undefined = totals.find(
-      (item) => item.categoryId === categoryId && item.currency === currency && !item.pending,
-    );
+    const total: SpendingTotal | undefined = totals.find((item) => item.categoryId === categoryId && item.currency === currency);
     return `${total?.count ?? 0} this month · ${shown(total?.spentMinor ?? '0', currency)}`;
   };
 }

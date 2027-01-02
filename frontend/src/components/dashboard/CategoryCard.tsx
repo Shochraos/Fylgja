@@ -27,8 +27,7 @@ import { HeadlineAmount } from './HeadlineAmount';
 // The dashboard's Category card: what one of the user's own categories cost
 // this month and in each of the last six months, summed as the Categories page
 // sums it. One read gives both, so the figure and the last column agree.
-// Pending entries have no category, so none count here. The size step sets the
-// chart's height.
+// The size step sets the chart's height.
 
 interface CategoryCardProps {
   /** `undefined` while the categories are not read: the card then loads, or says that the read failed. */
@@ -42,7 +41,7 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
   const headingId = useId();
   const today = todayInBerlin();
   const range = periodRange({ kind: 'month', month: today.slice(0, 7) }, today);
-  const monthly = useMonthlySpending(overTimeMonths(range), { pending: false });
+  const monthly = useMonthlySpending(overTimeMonths(range));
   const categories = useCategories();
   const reads = [monthly, categories];
   const failed = reads.find((read) => read.isError);
@@ -135,7 +134,7 @@ function CategoryFigures({ category, monthly, range, accounts, today, heightClas
     );
   if (currency === null) return nothing;
 
-  const options = { currency, includePending: false, categories: [category] };
+  const options = { currency, categories: [category] };
   const { slices, income } = shapeSpending(thisMonth, { ...options, groupSmallShares: false });
   const spent = slices[0]?.minor;
   const received = income[0]?.minor;

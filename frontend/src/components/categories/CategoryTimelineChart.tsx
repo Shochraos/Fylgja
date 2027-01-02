@@ -33,7 +33,6 @@ export interface Timeline {
 
 interface TimelineOptions {
   readonly currency: string;
-  readonly includePending: boolean;
   readonly categories: readonly Category[];
   /** The category IDs that form Other in the period's data. */
   readonly grouped: readonly string[];
@@ -56,8 +55,8 @@ export function timelineOf(monthly: MonthlySpending, options: TimelineOptions): 
     }
     return { month, minor, totalMinor: slices.reduce((sum, slice) => sum + slice.minor, 0n) };
   });
-  // Largest first, then Other and Pending, as in the period's views.
-  const rank = (entry: Series) => (entry.kind === 'pending' ? 2 : entry.kind === 'other' ? 1 : 0);
+  // Largest first, then Other, as in the period's views.
+  const rank = (entry: Series) => (entry.kind === 'other' ? 1 : 0);
   const ordered = [...series.values()].sort((a, b) => rank(a) - rank(b) || (a.sum > b.sum ? -1 : a.sum < b.sum ? 1 : 0));
   return { series: ordered.map(pick), columns };
 }
@@ -225,7 +224,7 @@ function Segment({ x, y, width, height, payload, paint }: SegmentProps) {
         width={width}
         height={height}
         fill={paint.fill}
-        fillOpacity={partial && paint.fill !== 'transparent' ? 0.15 : paint.fillOpacity}
+        fillOpacity={partial ? 0.15 : paint.fillOpacity}
         stroke={partial ? (paint.stroke ?? paint.fill) : (paint.stroke ?? 'var(--card)')}
         strokeWidth={partial ? 1.5 : (paint.strokeWidth ?? 1)}
         strokeDasharray={paint.strokeDasharray}

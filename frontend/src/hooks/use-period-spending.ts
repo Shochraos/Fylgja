@@ -12,7 +12,7 @@ interface PeriodSpendingOptions {
   readonly accounts: readonly OverviewAccount[];
   readonly range: PeriodRange;
   readonly today: string;
-  /** The Categories page's stored options: grouping and pending. */
+  /** The Categories page's stored options, for the grouping. */
   readonly options: CategoriesViewOptions;
   /** The currency the user chose; the one with the largest spending while it is `null` or has no totals. */
   readonly currency: string | null;
@@ -49,7 +49,7 @@ export interface PeriodSpending {
 export function usePeriodSpending({ accounts, range, today, options, currency: chosen }: PeriodSpendingOptions): PeriodSpending {
   const locale = useLocale();
   const shown = useShownAmount();
-  const spending = useSpending(range, { pending: options.includePending, enabled: accounts.length > 0 });
+  const spending = useSpending(range, { enabled: accounts.length > 0 });
   const categories = useCategories();
 
   const totals = spending.data?.totals ?? [];
@@ -61,7 +61,6 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
       : shapeSpending(totals, {
           currency,
           groupSmallShares: options.groupSmallShares,
-          includePending: options.includePending,
           categories: categories.data.categories,
         });
   const period = `from ${rangeText(range.from, range.labelTo, locale, today)}`;

@@ -1,12 +1,12 @@
 import type { SpendingTotal, UncategorizedIncome } from '../categories/spending';
 import type { MonthSpending, PeriodSpending } from './spending-reads';
 
-function totalJson({ currency, categoryId, pending, spentMinor, count }: SpendingTotal) {
-  return { currency, categoryId, pending, spentMinor: spentMinor.toString(), count };
+function totalJson({ currency, categoryId, spentMinor, count }: SpendingTotal) {
+  return { currency, categoryId, spentMinor: spentMinor.toString(), count };
 }
 
-function incomeJson({ currency, pending, incomeMinor, count }: UncategorizedIncome) {
-  return { currency, pending, incomeMinor: incomeMinor.toString(), count };
+function incomeJson({ currency, incomeMinor, count }: UncategorizedIncome) {
+  return { currency, incomeMinor: incomeMinor.toString(), count };
 }
 
 export function spendingJson({ totals, uncategorizedIncome }: PeriodSpending) {

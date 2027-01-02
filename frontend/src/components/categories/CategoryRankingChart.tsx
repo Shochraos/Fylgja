@@ -18,14 +18,14 @@ export type Comparison = ReadonlyMap<string, bigint> | 'unsynced';
 
 /**
  * The comparison period's spending per slice key of `shape`: each category by its ID, Uncategorized,
- * and Other as the sum of the same categories that form Other now. Pending is not compared.
+ * and Other as the sum of the same categories that form Other now.
  */
 export function comparisonOf(
   totals: readonly SpendingTotal[],
   shape: SpendingShape,
   categories: readonly Category[],
 ): ReadonlyMap<string, bigint> {
-  const before = shapeSpending(totals, { currency: shape.currency, groupSmallShares: false, includePending: false, categories });
+  const before = shapeSpending(totals, { currency: shape.currency, groupSmallShares: false, categories });
   const byKey = new Map<string, bigint>([...before.slices, ...before.income].map((slice) => [slice.key, slice.minor]));
   const grouped = new Set(shape.grouped);
   const other = [...byKey].reduce((sum, [key, minor]) => (grouped.has(key) ? sum + minor : sum), 0n);
@@ -49,7 +49,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
   const shown = useShownAmount();
   const { slices, income, currency } = shape;
   const largest = largestSlice(slices);
-  // Pending is drawn last whatever its size; the ranking orders every slice by amount.
+  // Other is drawn last whatever its size; the ranking orders every slice by amount.
   const ranked = [...slices].sort((a, b) => (a.minor > b.minor ? -1 : a.minor < b.minor ? 1 : 0));
   const total = shown(shape.totalMinor.toString(), currency);
   const label =
@@ -72,7 +72,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
             />
           </span>
           <span className="col-span-2 text-xs tabular-nums @2xl/card:order-4 @2xl/card:col-span-2 @2xl/card:text-right">
-            {slice.kind === 'pending' ? null : <Change slice={slice} comparison={comparison} currency={currency} />}
+            <Change slice={slice} comparison={comparison} currency={currency} />
           </span>
         </li>
       ))}

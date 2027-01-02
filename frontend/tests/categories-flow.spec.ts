@@ -29,13 +29,13 @@ const categoryId = (name: string) => {
   return category.id;
 };
 
-// What the spending mock answers for 1 to 18 November without pending entries.
+// What the spending mock answers for 1 to 18 November.
 const entries = fixtureEntries({ from: '2026-11-01', to: today }, today);
-const spent = fixtureSpendingTotals(entries, { pending: false })
+const spent = fixtureSpendingTotals(entries)
   .filter(({ currency, spentMinor }) => currency === 'EUR' && BigInt(spentMinor) > 0n)
   .reduce((sum, { spentMinor }) => sum + BigInt(spentMinor), 0n);
-const income = fixtureUncategorizedIncome(entries, { pending: false })
-  .filter(({ currency, pending }) => currency === 'EUR' && !pending)
+const income = fixtureUncategorizedIncome(entries)
+  .filter(({ currency }) => currency === 'EUR')
   .reduce((sum, { incomeMinor }) => sum + BigInt(incomeMinor), 0n);
 
 const chartsCard = (page: Page) => page.getByRole('main').getByRole('region', { name: 'Where the money went' });
@@ -62,8 +62,8 @@ async function legendNames(card: Locator): Promise<string[]> {
     .evaluateAll((items) => items.map((item) => item.children[1]?.textContent ?? ''));
 }
 
-const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean; includePending: boolean }>): ViewOptionsResponse => ({
-  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null, ...changes },
+const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean }>): ViewOptionsResponse => ({
+  options: { panelOpen: true, groupSmallShares: true, layout: null, ...changes },
   defaultLayout: fixtureDefaultLayouts.categories,
 });
 const viewOptionsWith = (options: ViewOptionsResponse) => (request: MockRequest) =>
@@ -130,7 +130,7 @@ test.describe('spending flow', () => {
     const card = await openFlow(page, {
       'GET /api/spending': spendingWith((answer) => ({
         ...answer,
-        uncategorizedIncome: [{ currency: 'EUR', pending: false, incomeMinor: String(small), count: 1 }],
+        uncategorizedIncome: [{ currency: 'EUR', incomeMinor: String(small), count: 1 }],
       })),
     });
     await expect(flowImage(card)).toHaveAttribute(
@@ -145,7 +145,7 @@ test.describe('spending flow', () => {
     const card = await openFlow(page, {
       'GET /api/spending': spendingWith((answer) => ({
         ...answer,
-        uncategorizedIncome: [{ currency: 'EUR', pending: false, incomeMinor: String(spent), count: 1 }],
+        uncategorizedIncome: [{ currency: 'EUR', incomeMinor: String(spent), count: 1 }],
       })),
     });
     await expect(flowImage(card)).toHaveAttribute('aria-label', `Income ${euros(spent)}, spending ${euros(spent)}, saved ${euros(0n)}`);
@@ -157,7 +157,7 @@ test.describe('spending flow', () => {
     const card = await openFlow(page, {
       'GET /api/spending': spendingWith((answer) => ({
         ...answer,
-        totals: [{ currency: 'EUR', categoryId: categoryId('Transport'), pending: false, spentMinor: '-50000', count: 1 }],
+        totals: [{ currency: 'EUR', categoryId: categoryId('Transport'), spentMinor: '-50000', count: 1 }],
       })),
     });
     await expect(flowImage(card)).toHaveAttribute(
@@ -167,27 +167,6 @@ test.describe('spending flow', () => {
     expect(await sideNames(card, 'left')).toEqual(['Transport', 'Uncategorized']);
     expect(await sideNames(card, 'right')).toEqual(['Saved']);
   });
-
-  for (const includePending of [true, false]) {
-    test(`a pending inflow is ${includePending ? '' : 'not '}income with include pending ${includePending ? 'on' : 'off'}`, async ({
-      page,
-    }) => {
-      const card = await openFlow(page, {
-        'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ includePending })),
-        // Even an answer that carries pending income draws it only with the option on.
-        'GET /api/spending': spendingWith((answer) => ({
-          ...answer,
-          uncategorizedIncome: [
-            ...answer.uncategorizedIncome.filter(({ pending }) => !pending),
-            { currency: 'EUR', pending: true, incomeMinor: '5000', count: 1 },
-          ],
-        })),
-      });
-      const left = await sideNames(card, 'left');
-      if (includePending) expect(left).toEqual(['Uncategorized', 'Pending']);
-      else expect(left).toEqual(['Uncategorized']);
-    });
-  }
 
   for (const groupSmallShares of [true, false]) {
     test(`small income categories ${groupSmallShares ? 'join Other' : 'stay apart'} with grouping ${groupSmallShares ? 'on' : 'off'}`, async ({

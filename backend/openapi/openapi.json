@@ -22029,9 +22029,6 @@
                             "groupSmallShares": {
                               "type": "boolean"
                             },
-                            "includePending": {
-                              "type": "boolean"
-                            },
                             "layout": {
                               "anyOf": [
                                 {
@@ -22121,7 +22118,6 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending",
                             "layout"
                           ],
                           "type": "object"
@@ -22509,9 +22505,6 @@
                       "groupSmallShares": {
                         "type": "boolean"
                       },
-                      "includePending": {
-                        "type": "boolean"
-                      },
                       "layout": {
                         "anyOf": [
                           {
@@ -22613,7 +22606,6 @@
                     "required": [
                       "panelOpen",
                       "groupSmallShares",
-                      "includePending",
                       "layout"
                     ],
                     "type": "object"
@@ -22913,9 +22905,6 @@
                             "groupSmallShares": {
                               "type": "boolean"
                             },
-                            "includePending": {
-                              "type": "boolean"
-                            },
                             "layout": {
                               "anyOf": [
                                 {
@@ -23005,7 +22994,6 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending",
                             "layout"
                           ],
                           "type": "object"
@@ -23912,29 +23900,6 @@
                 }
               ]
             }
-          },
-          {
-            "in": "query",
-            "name": "pending",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "type": "array"
-                }
-              ]
-            }
           }
         ],
         "responses": {
@@ -23962,9 +23927,6 @@
                           "currency": {
                             "type": "string"
                           },
-                          "pending": {
-                            "type": "boolean"
-                          },
                           "spentMinor": {
                             "pattern": "^-?(0|[1-9][0-9]*)$",
                             "type": "string"
@@ -23973,7 +23935,6 @@
                         "required": [
                           "currency",
                           "categoryId",
-                          "pending",
                           "spentMinor",
                           "count"
                         ],
@@ -23996,14 +23957,10 @@
                           "incomeMinor": {
                             "pattern": "^[1-9][0-9]*$",
                             "type": "string"
-                          },
-                          "pending": {
-                            "type": "boolean"
                           }
                         },
                         "required": [
                           "currency",
-                          "pending",
                           "incomeMinor",
                           "count"
                         ],
@@ -24188,29 +24145,6 @@
                 }
               ]
             }
-          },
-          {
-            "in": "query",
-            "name": "pending",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "type": "array"
-                }
-              ]
-            }
           }
         ],
         "responses": {
@@ -24245,9 +24179,6 @@
                                 "currency": {
                                   "type": "string"
                                 },
-                                "pending": {
-                                  "type": "boolean"
-                                },
                                 "spentMinor": {
                                   "pattern": "^-?(0|[1-9][0-9]*)$",
                                   "type": "string"
@@ -24256,7 +24187,6 @@
                               "required": [
                                 "currency",
                                 "categoryId",
-                                "pending",
                                 "spentMinor",
                                 "count"
                               ],

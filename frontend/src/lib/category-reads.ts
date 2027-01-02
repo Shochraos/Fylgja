@@ -30,19 +30,17 @@ export function automaticSource(source: BookedEntry['categorySource']): Automati
 }
 
 export interface SpendingOptions {
-  /** Adds outgoing pending entries as Pending totals (`pending=true`). */
-  readonly pending: boolean;
   /** `false` holds the read back; default `true`. */
   readonly enabled?: boolean;
 }
 
 /** Spending per category and currency of every owned account over `range` (at most 366 days). */
-export function useSpending(range: DayRange, { pending, enabled = true }: SpendingOptions) {
+export function useSpending(range: DayRange, { enabled = true }: SpendingOptions = {}) {
   return useQuery({
-    queryKey: [...spendingQueryKey, 'period', range.from, range.to, pending],
+    queryKey: [...spendingQueryKey, 'period', range.from, range.to],
     enabled,
     queryFn: async () => {
-      const response = await api.api.spending.$get({ query: { from: range.from, to: range.to, pending: String(pending) } });
+      const response = await api.api.spending.$get({ query: { from: range.from, to: range.to } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },
@@ -50,12 +48,11 @@ export function useSpending(range: DayRange, { pending, enabled = true }: Spendi
 }
 
 /** Spending per category and currency of every owned account for each month of `months` (`YYYY-MM`, at most 36). */
-export function useMonthlySpending(months: MonthRange, { pending, enabled = true }: SpendingOptions) {
+export function useMonthlySpending(months: MonthRange) {
   return useQuery({
-    queryKey: [...spendingQueryKey, 'monthly', months.from, months.to, pending],
-    enabled,
+    queryKey: [...spendingQueryKey, 'monthly', months.from, months.to],
     queryFn: async () => {
-      const response = await api.api.spending.monthly.$get({ query: { from: months.from, to: months.to, pending: String(pending) } });
+      const response = await api.api.spending.monthly.$get({ query: { from: months.from, to: months.to } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },

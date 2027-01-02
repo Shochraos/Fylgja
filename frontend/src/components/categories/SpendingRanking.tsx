@@ -23,7 +23,7 @@ interface SpendingRankingProps {
 /** Ranking with the comparison period's read; a comparison period that is not covered compares with nothing. */
 export function SpendingRanking({ title, shape, categories, range, accounts, today, period }: SpendingRankingProps) {
   const unsynced = coverage(accounts, range.comparison, today).state === 'partial';
-  const before = useSpending(range.comparison, { pending: false, enabled: !unsynced });
+  const before = useSpending(range.comparison, { enabled: !unsynced });
   if (unsynced) return <CategoryRankingChart shape={shape} comparison="unsynced" period={period} />;
   if (before.isError) {
     return (

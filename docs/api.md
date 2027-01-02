@@ -257,12 +257,11 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 | `dashboard` | `history` | `6m`, `12m`, `24m` or `all`, which means 36 months | `12m` |
 | `dashboard` | `trendAccounts` | `null` for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency | `null` |
 | `categories` | `groupSmallShares` | `true`, `false` | `true` |
-| `categories` | `includePending` | `true`, `false` | `false` |
 | `forecast` | `horizon` | The months the forecast lists after the current one, a whole number from 1 to 36 | `12` |
 | `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
 
 - `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left. A write that changes them starts a run of the [cash forecast](#when-the-model-runs) while the model is enabled.
-- A `compareLastMonth` that Fylgja 1.0 saved is ignored.
+- A `compareLastMonth` that Fylgja 1.0 saved and an `includePending` that versions up to 1.2.1 saved are ignored.
 
 #### Card layout
 
@@ -694,7 +693,7 @@ Sorts all your bookings without a category, also those of past months.
 
 #### `GET /api/spending`
 
-What your own accounts spent per category in a period, placed by booking date.
+What your own accounts spent per category in a period, from booked entries only, placed by booking date.
 
 - **Request:**
 
@@ -702,25 +701,22 @@ What your own accounts spent per category in a period, placed by booking date.
   | --- | --- |
   | `from`, `to` | Both required and both included, at most 366 days. |
   | `accounts` | Accounts you own. Without it the totals cover every account you own. |
-  | `pending` | `false` (default) or `true`, which adds pending entries. |
 
-- **Answer:** `{ "totals": [{ "currency", "categoryId", "pending", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "pending", "incomeMinor", "count" }] }`.
+- **Answer:** `{ "totals": [{ "currency", "categoryId", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "incomeMinor", "count" }] }`.
   - `spentMinor` is the net outflow of a category, so a refund reduces it.
   - `"categoryId": null` is Uncategorized and counts only outgoing bookings.
-  - `count` is the number of bookings, and with `pending=true` of pending entries, summed into the total; for Uncategorized only the outgoing ones.
-  - `uncategorizedIncome` holds what Uncategorized leaves out: per currency and `pending`, the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency with booked before pending, and it is always present, `[]` when nothing came in.
+  - `count` is the number of bookings summed into the total; for Uncategorized only the outgoing ones.
+  - `uncategorizedIncome` holds what Uncategorized leaves out: per currency the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency, and it is always present, `[]` when nothing came in.
 - **Rules:**
   - Transfer is left out everywhere, and so is a sum of zero. Categorised inflows stay in their category's net.
   - Totals are per currency and never converted.
-  - With `pending=true`, outgoing pending entries are added as Uncategorized totals with `"pending": true`, and incoming ones to `uncategorizedIncome` with `"pending": true`.
-  - A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries. Those of a [detached account](#joint-accounts-and-their-bank-login) are left out.
 - **Refusals:** `notFound` for an account ID you do not own.
 
 #### `GET /api/spending/monthly`
 
 The same totals for each month of a range.
 
-- **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` and `pending` as for `GET /api/spending`.
+- **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` as for `GET /api/spending`.
 - **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome`.
 - **Refusals:** `notFound` for an account ID you do not own.
 

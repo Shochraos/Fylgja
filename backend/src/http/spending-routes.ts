@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { describeRoute } from 'hono-openapi';
-import { accountDay } from '../banking/fints/checks';
 import { monthlySpendingJson, spendingJson } from '../read-api/spending-json';
 import { SpendingReads } from '../read-api/spending-reads';
 import type { ApiEnv } from './api-env';
@@ -29,8 +28,8 @@ export function createSpendingRoutes(context: AppContext) {
       signedIn,
       readQuery(spendingQuery),
       async (c) => {
-        const { from, to, accounts, pending } = c.req.valid('query');
-        const spending = await reads.period(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
+        const { from, to, accounts } = c.req.valid('query');
+        const spending = await reads.period(c.var.user.id, { from, to, accounts });
         return spending === 'notFound' ? fail(c, spending) : c.json(spendingJson(spending), 200);
       },
     )
@@ -43,8 +42,8 @@ export function createSpendingRoutes(context: AppContext) {
       signedIn,
       readQuery(monthlySpendingQuery),
       async (c) => {
-        const { from, to, accounts, pending } = c.req.valid('query');
-        const months = await reads.monthly(c.var.user.id, { from, to, accounts, pending, today: accountDay(context.clock()) });
+        const { from, to, accounts } = c.req.valid('query');
+        const months = await reads.monthly(c.var.user.id, { from, to, accounts });
         return months === 'notFound' ? fail(c, months) : c.json(monthlySpendingJson(months), 200);
       },
     );

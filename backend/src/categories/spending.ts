@@ -4,7 +4,6 @@ export interface SpendingRow {
   currency: string;
   categoryId: string | null;
   builtIn: BuiltInCategory | null;
-  pending: boolean;
   netMinor: bigint;
   outgoingMinor: bigint;
   netCount: number;
@@ -15,14 +14,12 @@ export interface SpendingRow {
 export interface SpendingTotal {
   currency: string;
   categoryId: string | null;
-  pending: boolean;
   spentMinor: bigint;
   count: number;
 }
 
 export interface UncategorizedIncome {
   currency: string;
-  pending: boolean;
   incomeMinor: bigint;
   count: number;
 }
@@ -31,7 +28,7 @@ export function spendingTotals(rows: readonly SpendingRow[]): readonly SpendingT
   const totals = new Map<string, SpendingTotal>();
   for (const row of rows) {
     if (row.builtIn === 'transfer') continue;
-    const key = JSON.stringify([row.currency, row.categoryId, row.pending]);
+    const key = JSON.stringify([row.currency, row.categoryId]);
     const outgoingOnly = row.categoryId === null;
     const spent = outgoingOnly ? -row.outgoingMinor : -row.netMinor;
     const count = outgoingOnly ? row.outgoingCount : row.netCount;
@@ -39,7 +36,7 @@ export function spendingTotals(rows: readonly SpendingRow[]): readonly SpendingT
     if (total) {
       total.spentMinor += spent;
       total.count += count;
-    } else totals.set(key, { currency: row.currency, categoryId: row.categoryId, pending: row.pending, spentMinor: spent, count });
+    } else totals.set(key, { currency: row.currency, categoryId: row.categoryId, spentMinor: spent, count });
   }
   return [...totals.values()].filter((total) => total.spentMinor !== 0n).sort(compareTotals);
 }
@@ -48,27 +45,18 @@ export function uncategorizedIncome(rows: readonly SpendingRow[]): readonly Unca
   const sums = new Map<string, UncategorizedIncome>();
   for (const row of rows) {
     if (row.categoryId !== null) continue;
-    const key = JSON.stringify([row.currency, row.pending]);
     const incoming = row.netMinor - row.outgoingMinor;
-    const sum = sums.get(key);
+    const sum = sums.get(row.currency);
     if (sum) {
       sum.incomeMinor += incoming;
       sum.count += row.incomingCount;
-    } else sums.set(key, { currency: row.currency, pending: row.pending, incomeMinor: incoming, count: row.incomingCount });
+    } else sums.set(row.currency, { currency: row.currency, incomeMinor: incoming, count: row.incomingCount });
   }
-  return [...sums.values()].filter((sum) => sum.incomeMinor !== 0n).sort(compareIncome);
-}
-
-function compareIncome(left: UncategorizedIncome, right: UncategorizedIncome): number {
-  return compareText(left.currency, right.currency) || Number(left.pending) - Number(right.pending);
+  return [...sums.values()].filter((sum) => sum.incomeMinor !== 0n).sort((left, right) => compareText(left.currency, right.currency));
 }
 
 function compareTotals(left: SpendingTotal, right: SpendingTotal): number {
-  return (
-    compareText(left.currency, right.currency) ||
-    Number(left.pending) - Number(right.pending) ||
-    compareCategory(left.categoryId, right.categoryId)
-  );
+  return compareText(left.currency, right.currency) || compareCategory(left.categoryId, right.categoryId);
 }
 
 function compareCategory(left: string | null, right: string | null): number {
