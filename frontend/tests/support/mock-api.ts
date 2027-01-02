@@ -34,6 +34,7 @@ import {
   fixturePreferences,
   fixtureSpendingTotals,
   fixtureTransactions,
+  fixtureTransfers,
   fixtureUncategorizedIncome,
   fixtureUser,
   fixtureUsers,
@@ -145,7 +146,7 @@ const dashboardOptions: ViewOptionsResponse = {
 };
 
 const categoriesOptions: ViewOptionsResponse = {
-  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null },
+  options: { panelOpen: true, groupSmallShares: true, layout: null },
   defaultLayout: fixtureDefaultLayouts.categories,
 };
 
@@ -488,22 +489,22 @@ export function categoryApi({
     },
     'GET /api/spending': ({ query }) => {
       const period = periodOf(query.from, query.to);
-      const pending = query.pending ?? 'false';
-      if (period === undefined || (pending !== 'true' && pending !== 'false')) return invalidRequest;
+      if (period === undefined) return invalidRequest;
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
       if (refused !== undefined) return refused;
-      const counted = entries(period).filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
+      const listed = entries(period);
+      const counted = listed.filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
       return ok({
-        totals: fixtureSpendingTotals(counted, { pending: pending === 'true', transferId: transferId() }),
-        uncategorizedIncome: fixtureUncategorizedIncome(counted, { pending: pending === 'true' }),
+        totals: fixtureSpendingTotals(counted, transferId()),
+        uncategorizedIncome: fixtureUncategorizedIncome(counted),
+        // Every owned account's, whatever `accounts` chooses.
+        transfers: fixtureTransfers(listed, transferId()),
       } satisfies SpendingResponse);
     },
     'GET /api/spending/monthly': ({ query }) => {
       const { from, to } = query;
-      const pending = query.pending ?? 'false';
       if (from === undefined || to === undefined || !monthPattern.test(from) || !monthPattern.test(to) || from > to) return invalidRequest;
-      if (pending !== 'true' && pending !== 'false') return invalidRequest;
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
       if (refused !== undefined) return refused;
@@ -517,7 +518,7 @@ export function categoryApi({
             entries({ from: `${month}-01`, to: lastDayOfMonth(month) }).filter(
               (entry) => chosen === undefined || chosen.includes(entry.account.id),
             ),
-            { pending: pending === 'true', transferId: transferId() },
+            transferId(),
           ),
         })),
       } satisfies MonthlySpendingResponse);

@@ -410,7 +410,7 @@ test('a reset whose reread fails forgets the old options until a read answers', 
 
 test('a panel choice held during a dashboard reset stays on the dashboard', async ({ page }) => {
   const server = { dashboard: { ...defaults, showPreviousMonth: true } as DashboardViewOptions, deleted: false };
-  const categoriesOptions = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
+  const categoriesOptions = { panelOpen: true, groupSmallShares: true, layout: null };
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;

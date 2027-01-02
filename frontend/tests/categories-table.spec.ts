@@ -146,9 +146,9 @@ test.describe('transactions table', () => {
     const savingsRows = november.filter((entry) => entry.account.id === savingsId);
     await expect(bodyRows(page)).toHaveCount(savingsRows.length);
 
-    // The charts keep every owned account (ruling 4).
+    // The charts keep their own accounts: every owned one but the savings account.
     expect(spending.length).toBeGreaterThan(0);
-    expect(spending.every((query) => query.accounts === undefined)).toBe(true);
+    expect(spending.every((query) => query.accounts === `${everydayId},${jointId}`)).toBe(true);
   });
 
   test('on a card narrower than 42rem the switcher fills the card and its count is for screen readers only', async ({ page }) => {

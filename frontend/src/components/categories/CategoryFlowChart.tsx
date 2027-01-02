@@ -7,12 +7,12 @@ import type { Flow, FlowNode } from '@/lib/spending-flow';
 import { cn } from '@/lib/utils';
 import { seriesKey, slicePaint } from './slice-style';
 
-// Flow: the period as a Sankey. Income runs from the left into one Total and
-// out to the spending slices and Saved on the right; From savings fills the left
-// when spending is larger. Nodes keep the flow's order (`sort={false}`). A node
-// takes the colour its slice has in every chart (a category's hue, Uncategorized,
-// Other and Pending muted); Total is muted, Saved `--positive`, From savings
-// `--negative`. Widths are whole minor units; amounts shown are formatted from
+// Flow: the period as a Sankey. Income, transfers and money from the balance run
+// from the left into one Total and out to the spending slices, transfers and what
+// was left over on the right. Nodes keep the flow's order (`sort={false}`). A node
+// takes the colour its slice has in every chart (a category's hue, Uncategorized
+// and Other muted); Total and the transfers are muted, what was left over is
+// `--positive`, money from the balance `--negative`. Widths are whole minor units; amounts shown are formatted from
 // the minor units, or masked. A narrow card names the nodes without amounts.
 
 interface CategoryFlowChartProps {
@@ -70,8 +70,8 @@ interface LinkDatum {
 }
 
 function colourOf({ kind, hue }: FlowNode): string {
-  if (kind === 'saved') return 'var(--positive)';
-  if (kind === 'fromSavings') return 'var(--negative)';
+  if (kind === 'leftOver') return 'var(--positive)';
+  if (kind === 'balance') return 'var(--negative)';
   return hue === null ? 'var(--muted-foreground)' : categoryColour(hue);
 }
 
@@ -80,28 +80,33 @@ function flowConfig(nodes: readonly FlowNode[]): ChartConfig {
   return Object.fromEntries(nodes.map((node, index) => [seriesKey(index), { label: node.label, color: colourOf(node) }]));
 }
 
-/** SVG paint of a node: a slice's as Share draws it; Total, Saved and From savings solid. */
+/** SVG paint of a node: a slice's as Share draws it; the others solid, Total lighter. */
 function nodePaint(node: FlowNode, index: number) {
   switch (node.kind) {
     case 'category':
     case 'uncategorized':
     case 'other':
-    case 'pending':
       return slicePaint({ kind: node.kind, hue: node.hue }, index);
     case 'total':
       return { fill: `var(--color-${seriesKey(index)})`, fillOpacity: 0.6 };
-    case 'saved':
-    case 'fromSavings':
+    case 'transfer':
+    case 'leftOver':
+    case 'balance':
       return { fill: `var(--color-${seriesKey(index)})`, fillOpacity: 1 };
   }
 }
 
-/** The text alternative: “Income €3,124.99, spending €1,866.05, saved €1,258.94”. */
+/** Whether `node` is money that is neither income nor spending: a transfer, or what changed on the counted accounts. */
+function isMovement({ kind }: FlowNode): boolean {
+  return kind === 'transfer' || kind === 'leftOver' || kind === 'balance';
+}
+
+/** The text alternative: “Income €3,124.99, spending €1,866.05, from Rainy day €200.00, left on Girokonto €1,458.94”. */
 function flowLabel(flow: Flow, shown: (minor: string) => string): string {
-  const head = `Income ${shown(flow.incomeMinor.toString())}, spending ${shown(flow.spendingMinor.toString())}`;
-  return flow.shortfallMinor > 0n
-    ? `${head}, ${shown(flow.shortfallMinor.toString())} from savings`
-    : `${head}, saved ${shown(flow.savedMinor.toString())}`;
+  const movements = [...flow.left, ...flow.right]
+    .filter(isMovement)
+    .map(({ label, minor }) => `${label.charAt(0).toLowerCase()}${label.slice(1)} ${shown(minor.toString())}`);
+  return [`Income ${shown(flow.incomeMinor.toString())}`, `spending ${shown(flow.spendingMinor.toString())}`, ...movements].join(', ');
 }
 
 export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartProps) {
@@ -119,13 +124,13 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
         source: index,
         target: middle,
         value: Number(node.minor),
-        tip: { label: `${node.label} to ${flow.middle.label}`, minor: node.minor.toString() },
+        tip: { label: isMovement(node) ? node.label : `${node.label} to ${flow.middle.label}`, minor: node.minor.toString() },
       })),
       ...flow.right.map((node, index) => ({
         source: middle,
         target: middle + 1 + index,
         value: Number(node.minor),
-        tip: { label: `${flow.middle.label} to ${node.label}`, minor: node.minor.toString() },
+        tip: { label: isMovement(node) ? node.label : `${flow.middle.label} to ${node.label}`, minor: node.minor.toString() },
       })),
     ],
   };
@@ -160,7 +165,7 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
           }}
           link={(props: SankeyLinkProps) => {
             const outer = props.index < middle ? props.index : middle + 1 + (props.index - middle);
-            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} pending={nodes[outer]?.kind === 'pending'} />;
+            return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} />;
           }}
         >
           <ChartTooltip
@@ -234,32 +239,20 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
 
 interface FlowLinkShapeProps extends SankeyLinkProps {
   readonly colour: string;
-  readonly pending: boolean;
 }
 
 /**
  * A link as a band in the colour of its outer node, at 15 % so a label's muted amount over it keeps 4.5:1
- * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link. A Pending band is lighter still,
- * beside its outline-only node (a dashed stroke as wide as the band would cut it into stripes).
+ * (contrast.spec.ts), with no hover raise: the tooltip names a hovered link.
  */
-function FlowLinkShape({
-  sourceX,
-  sourceY,
-  sourceControlX,
-  targetX,
-  targetY,
-  targetControlX,
-  linkWidth,
-  colour,
-  pending,
-}: FlowLinkShapeProps) {
+function FlowLinkShape({ sourceX, sourceY, sourceControlX, targetX, targetY, targetControlX, linkWidth, colour }: FlowLinkShapeProps) {
   return (
     <path
       d={`M${sourceX},${sourceY} C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
       fill="none"
       stroke={colour}
       strokeWidth={Math.max(linkWidth, 1)}
-      strokeOpacity={pending ? 0.1 : 0.15}
+      strokeOpacity={0.15}
     />
   );
 }

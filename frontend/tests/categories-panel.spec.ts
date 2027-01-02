@@ -23,7 +23,7 @@ const { locale } = fixtureMe.preferences;
 const ok = (json: unknown): MockReply => ({ status: 200, json });
 const euros = (minor: string | bigint) => formatAmount(String(minor), 'EUR', locale);
 
-const novemberTotals = fixtureSpendingTotals(fixtureEntries({ from: '2026-11-01', to: '2026-11-30' }, today), { pending: false });
+const novemberTotals = fixtureSpendingTotals(fixtureEntries({ from: '2026-11-01', to: '2026-11-30' }, today));
 
 function categoryId(name: string): string {
   const category = fixtureCategories.categories.find((item) => item.name === name);
@@ -33,7 +33,7 @@ function categoryId(name: string): string {
 
 /** This month's booked EUR total of a category (`null`: Uncategorized). */
 function totalOf(id: string | null): SpendingTotal {
-  const total = novemberTotals.find((item) => item.categoryId === id && item.currency === 'EUR' && !item.pending);
+  const total = novemberTotals.find((item) => item.categoryId === id && item.currency === 'EUR');
   if (total === undefined) throw new Error(`No November total for ${id}.`);
   return total;
 }
@@ -251,9 +251,9 @@ test.describe('category manager', () => {
 test.describe('chart options', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('each switch saves the view options and changes the chart', async ({ page }) => {
+  test('the switch saves the view options and changes the chart', async ({ page }) => {
     const stored: { options: ViewOptionsResponse['options'] } = {
-      options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null },
+      options: { panelOpen: true, groupSmallShares: true, layout: null },
     };
     const { writes } = await openPage(page, {
       'GET /api/preferences/views/:page': ({ params }) =>
@@ -274,15 +274,6 @@ test.describe('chart options', () => {
     await expect(chartsLegend(page).filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     await expect(chartsLegend(page).filter({ hasText: 'Other' })).toHaveCount(0);
 
-    await expect(toggle(page, 'Include pending entries')).not.toBeChecked();
-    await expect(chartsLegend(page).filter({ hasText: 'Pending' })).toHaveCount(0);
-    await toggle(page, 'Include pending entries').click();
-    await expect(chartsLegend(page).filter({ hasText: 'Pending' })).toHaveCount(1);
-
-    await expect.poll(() => viewWrites().length).toBe(2);
-    expect(viewWrites()).toEqual([
-      { panelOpen: true, groupSmallShares: false, includePending: false, layout: null },
-      { panelOpen: true, groupSmallShares: false, includePending: true, layout: null },
-    ]);
+    await expect.poll(viewWrites).toEqual([{ panelOpen: true, groupSmallShares: false, layout: null }]);
   });
 });

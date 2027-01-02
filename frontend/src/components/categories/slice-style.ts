@@ -4,7 +4,7 @@ import type { Slice } from '@/lib/spending-shape';
 
 // How a spending slice is drawn in every chart: a category in its hue's
 // colour; Uncategorized quiet in `muted-foreground`; Other in `muted-foreground`
-// with a dashed outline; Pending as an outline only (ruling 9).
+// with a dashed outline (ruling 9).
 
 type Drawn = Pick<Slice, 'kind' | 'hue'>;
 
@@ -27,8 +27,6 @@ export function sliceConfig(slices: readonly (Drawn & { readonly label: string }
 export function slicePaint(slice: Drawn, index: number) {
   const colour = `var(--color-${seriesKey(index)})`;
   switch (slice.kind) {
-    case 'pending':
-      return { fill: 'transparent', fillOpacity: 1, stroke: colour, strokeWidth: 1.5, strokeDasharray: undefined };
     case 'other':
       return { fill: colour, fillOpacity: 0.2, stroke: colour, strokeWidth: 1.5, strokeDasharray: '3 2' };
     case 'uncategorized':
@@ -41,7 +39,6 @@ export function slicePaint(slice: Drawn, index: number) {
 const swatches = {
   uncategorized: 'bg-muted-foreground/45',
   other: 'border border-dashed border-muted-foreground bg-muted-foreground/20',
-  pending: 'border border-muted-foreground',
 } as const;
 
 /** The classes of a slice's legend dot or ranking bar; a category's takes its hue from `--category-hue` in its `style`. */

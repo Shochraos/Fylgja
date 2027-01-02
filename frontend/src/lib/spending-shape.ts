@@ -9,31 +9,29 @@ export type { SpendingTotal } from './category-reads';
 // A negative total (refunds above purchases, or a category the user fills with
 // income) never becomes a slice: it goes to `income`, and the total, the shares
 // and the small-share threshold leave it out (ruling 17). With `groupSmallShares`,
-// categories under 3 % of the total join one Other slice; Uncategorized and
-// Pending keep their own (ruling 10). Pending entries form one Pending slice and
-// only with `includePending`.
+// categories under 3 % of the total join one Other slice; Uncategorized keeps its
+// own (ruling 10). Only booked entries count.
 
 export interface Slice {
-  /** Unique within the shape: the category ID, `uncategorized`, `other` or `pending`. */
+  /** Unique within the shape: the category ID, `uncategorized` or `other`. */
   readonly key: string;
   readonly label: string;
   /** The category of a `category` slice; `null` for the others. */
   readonly categoryId: string | null;
-  /** The category's hue, 0 to 359; `null` for Uncategorized, Other and Pending (`muted-foreground`). */
+  /** The category's hue, 0 to 359; `null` for Uncategorized and Other (`muted-foreground`). */
   readonly hue: number | null;
-  readonly kind: 'category' | 'uncategorized' | 'other' | 'pending';
+  readonly kind: 'category' | 'uncategorized' | 'other';
   /** The net outflow in minor units; negative only in `income`. */
   readonly minor: bigint;
   /** The slice's part of `totalMinor` in basis points, rounded half up; 0 in `income`. */
   readonly share: number;
-  /** The bookings (and pending entries) summed into the slice. */
+  /** The bookings summed into the slice. */
   readonly count: number;
 }
 
 export interface ShapeOptions {
   readonly currency: string;
   readonly groupSmallShares: boolean;
-  readonly includePending: boolean;
   /** The user's categories, for names and colours. */
   readonly categories: readonly Category[];
 }
@@ -42,7 +40,7 @@ export interface SpendingShape {
   readonly currency: string;
   /** The sum of the slices: what the headline says was spent. */
   readonly totalMinor: bigint;
-  /** Largest first; then Other, then Pending. */
+  /** Largest first; then Other. */
   readonly slices: readonly Slice[];
   /** Categories with a negative total, largest income first. */
   readonly income: readonly Slice[];
@@ -85,17 +83,10 @@ const uncategorizedPart = (): Part => ({
 export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOptions): SpendingShape {
   const named = new Map(options.categories.filter(({ builtIn }) => builtIn === null).map((category) => [category.id, category]));
   const parts = new Map<string, Part>();
-  const pending: Part = { key: 'pending', label: 'Pending', categoryId: null, hue: null, kind: 'pending', minor: 0n, count: 0 };
 
   for (const total of totals) {
     if (total.currency !== options.currency) continue;
     const minor = BigInt(total.spentMinor);
-    if (total.pending) {
-      if (!options.includePending) continue;
-      pending.minor += minor;
-      pending.count += total.count;
-      continue;
-    }
     // Transfer is never spending; a category deleted since the read counts as Uncategorized.
     const category = total.categoryId === null ? undefined : named.get(total.categoryId);
     if (total.categoryId !== null && category === undefined && options.categories.some(({ id }) => id === total.categoryId)) continue;
@@ -112,8 +103,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
 
   const positive = [...parts.values()].filter(({ minor }) => minor > 0n);
   const income = [...parts.values()].filter(({ minor }) => minor < 0n).sort((a, b) => byMinorDescending(b, a));
-  const counted = options.includePending && pending.minor > 0n ? [...positive, pending] : positive;
-  const totalMinor = counted.reduce((sum, { minor }) => sum + minor, 0n);
+  const totalMinor = positive.reduce((sum, { minor }) => sum + minor, 0n);
 
   const small = (part: Part) => options.groupSmallShares && part.kind === 'category' && part.minor * 100n < totalMinor * smallSharePercent;
   const kept = positive.filter((part) => !small(part)).sort(byMinorDescending);
@@ -132,7 +122,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
             count: grouped.reduce((sum, { count }) => sum + count, 0),
           },
         ];
-  const ordered = [...kept, ...other, ...(counted.includes(pending) ? [pending] : [])];
+  const ordered = [...kept, ...other];
 
   const slice = (part: Part, share: number): Slice => ({
     key: part.key,
@@ -154,7 +144,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
 }
 
 /**
- * The item with the largest `minor`, the first of equals; `undefined` for none. Other and Pending count
+ * The item with the largest `minor`, the first of equals; `undefined` for none. Other counts
  * like any slice, so every chart's text alternative names the same largest slice.
  */
 export function largestSlice<T extends { readonly minor: bigint }>(items: readonly T[]): T | undefined {

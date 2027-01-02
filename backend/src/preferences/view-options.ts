@@ -29,7 +29,6 @@ const dashboardSchema = z.strictObject({
 const categoriesSchema = z.strictObject({
   panelOpen: z.boolean(),
   groupSmallShares: z.boolean(),
-  includePending: z.boolean(),
   layout: layoutSchema('categories'),
 });
 
@@ -71,7 +70,7 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
     history: '12m',
     layout: null,
   }),
-  categories: () => ({ panelOpen: true, groupSmallShares: true, includePending: false, layout: null }),
+  categories: () => ({ panelOpen: true, groupSmallShares: true, layout: null }),
   forecast: () => ({ panelOpen: true, horizon: forecastMonths.fallback, calendarEntries: 'recurring', layout: null }),
 };
 
@@ -120,10 +119,10 @@ function readDashboard(stored: StoredFields, readable: ReadonlySet<string>, item
 
 function readCategories(stored: StoredFields, _readable: ReadonlySet<string>, items: LayoutItems): CategoriesOptions {
   const fallback = defaultViewOptions('categories');
+  // Fylgja up to 1.2.1 also stored `includePending`, and the reader ignores that field.
   return {
     panelOpen: fieldOf(z.boolean(), stored, 'panelOpen', fallback.panelOpen),
     groupSmallShares: fieldOf(z.boolean(), stored, 'groupSmallShares', fallback.groupSmallShares),
-    includePending: fieldOf(z.boolean(), stored, 'includePending', fallback.includePending),
     layout: readLayout('categories', stored, items),
   };
 }

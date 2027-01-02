@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils';
 import { seriesKey, sliceConfig } from './slice-style';
 
 // Map: the period's slices as tiles whose area follows the amount. A tile is
-// a tint of its colour (a category's hue, or `muted-foreground`) with an outline in it (Other dashed, Pending an outline
-// only), its name and, where it fits, its share and amount. Tile sizes are
+// a tint of its colour (a category's hue, or `muted-foreground`) with an outline in it (Other dashed),
+// its name and, where it fits, its share and amount. Tile sizes are
 // whole minor units; amounts shown are formatted from the minor units, or masked.
 
 interface CategoryTreemapProps {
@@ -90,10 +90,10 @@ export function CategoryTreemap({ shape, period, heightClassName }: CategoryTree
           width={Math.max(0, width - 2 * inset)}
           height={Math.max(0, height - 2 * inset)}
           rx={6}
-          fill={kind === 'pending' ? 'transparent' : colour}
+          fill={colour}
           fillOpacity={kind === 'uncategorized' || kind === 'other' ? 0.12 : 0.16}
           stroke={colour}
-          strokeOpacity={kind === 'pending' || kind === 'other' ? 1 : 0.55}
+          strokeOpacity={kind === 'other' ? 1 : 0.55}
           strokeDasharray={kind === 'other' ? '4 3' : undefined}
         />
         {named ? (

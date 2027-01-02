@@ -43,7 +43,7 @@ const dashboardDefaults = {
   layout: null,
 };
 
-const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
+const categoriesDefaults = { panelOpen: true, groupSmallShares: true, layout: null };
 
 const dashboard = {
   panelOpen: false,
@@ -57,7 +57,7 @@ const dashboard = {
   layout: null,
 };
 
-const categories = { panelOpen: false, groupSmallShares: false, includePending: true, layout: null };
+const categories = { panelOpen: false, groupSmallShares: false, layout: null };
 
 const forecastDefaults = { panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null };
 
@@ -387,11 +387,11 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(
       await server.sql`
         select page, jsonb_typeof(options) as kind, options->>'history' as history, options->>'panelOpen' as panel,
-          options->>'includePending' as pending, updated_at
+          options->>'groupSmallShares' as grouped, updated_at
         from user_view_options where user_id = ${alice.userId} order by page`,
     ).toEqual([
-      { page: 'categories', kind: 'object', history: null, panel: 'false', pending: 'true', updated_at: later },
-      { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', pending: null, updated_at: apiServerStart },
+      { page: 'categories', kind: 'object', history: null, panel: 'false', grouped: 'false', updated_at: later },
+      { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', grouped: null, updated_at: apiServerStart },
     ]);
     expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboard);
     for (const horizon of [1, 36, 24]) await putOptions(server, 'forecast', alice, { ...forecast, horizon });
@@ -407,6 +407,7 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     const ids = Array.from({ length: 21 }, (_, index) => `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`);
     const refused: [string, unknown][] = [
       ['categories', { ...categories, colour: 'red' }],
+      ['categories', { ...categories, includePending: true }],
       ['categories', { ...categories, panelOpen: 'yes' }],
       ['categories', { panelOpen: true, groupSmallShares: true }],
       ['categories', dashboard],
@@ -599,15 +600,16 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
       {
         panelOpen: true,
         groupSmallShares: false,
-        includePending: false,
         layout: null,
       },
     );
+    // Fylgja up to 1.2.1 stored `includePending`; the reader ignores it, and what it answers can be saved again.
     await read(
       'categories',
-      { panelOpen: false, includePending: true },
-      { panelOpen: false, groupSmallShares: true, includePending: true, layout: null },
+      { panelOpen: false, groupSmallShares: false, includePending: true, layout: null },
+      { panelOpen: false, groupSmallShares: false, layout: null },
     );
+    await putOptions(server, 'categories', alice, await readOptions(server, 'categories', alice));
     await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { ...forecastDefaults, panelOpen: false });
     // An object stored before the calendar had its switch.
     await read('forecast', { panelOpen: false, horizon: 36, layout: null }, { ...forecastDefaults, panelOpen: false, horizon: 36 });

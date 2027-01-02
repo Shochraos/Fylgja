@@ -1,24 +1,30 @@
-import type { UncategorizedIncome } from './category-reads';
+import type { AccountTransfers, UncategorizedIncome } from './category-reads';
+import type { SpendingAccounts } from './spending-accounts';
 import { type SpendingShape, smallSharePercent } from './spending-shape';
 
-export type { UncategorizedIncome } from './category-reads';
-
-// Turns one period's spending shape and its uncategorised inflow into the Flow
-// view's three columns, in the shape's currency: income on the left, one Total
-// in the middle, the shape's slices on the right. Both sides sum to the middle:
-// what income leaves over goes to Saved on the right, what spending takes beyond
-// income comes From savings on the left. Amounts stay in `bigint` minor units.
+// Turns one period's spending shape, its uncategorised inflow and its transfers
+// into the Flow view's three columns, in the shape's currency: what came into
+// the counted accounts on the left, one Total in the middle, where it went on
+// the right. Amounts stay in `bigint` minor units.
 //
 // Left, top to bottom: income categories largest first (with `groupSmallShares`,
-// those under 3 % of the income total join one Other node), then Uncategorized
-// income, Pending income (only with `includePending`) and From savings. Right:
-// `shape.slices` in Share's order, then Saved.
+// those under 3 % of the income total join one Other node), Uncategorized
+// income, the savings accounts that gave money, other accounts, and the balance
+// that covered the rest. Right: `shape.slices` in Share's order, the savings
+// accounts that took money, other accounts, and what was left over.
+//
+// Both sides sum to the same Total. With C and S as the transfers' net on the
+// counted and on the savings accounts, a savings account stands with its own net,
+// other accounts with C + S (what no savings account explains), and the balance
+// with income - spending + C (what changed on the counted accounts). Left less
+// right is then income - spending - S + (C + S) - (income - spending + C) = 0.
 
 export interface FlowNode {
   /** Unique within the flow. */
   readonly key: string;
   readonly label: string;
-  readonly kind: 'category' | 'uncategorized' | 'other' | 'pending' | 'total' | 'saved' | 'fromSavings';
+  /** `transfer` is a savings account or the other accounts; `leftOver` and `balance` are the change of the counted accounts' balance. */
+  readonly kind: 'category' | 'uncategorized' | 'other' | 'total' | 'transfer' | 'leftOver' | 'balance';
   /** The category's hue, 0 to 359; `null` for every other kind. */
   readonly hue: number | null;
   /** The amount in minor units, above 0 on every side node. */
@@ -28,21 +34,22 @@ export interface FlowNode {
 
 export interface Flow {
   readonly left: readonly FlowNode[];
-  /** Total: the larger of income and spending, which each side sums to. */
+  /** Total: what each side sums to. */
   readonly middle: FlowNode;
   readonly right: readonly FlowNode[];
-  /** Every left node but From savings. */
+  /** The income categories, Other and Uncategorized on the left. */
   readonly incomeMinor: bigint;
   /** The shape's total. */
   readonly spendingMinor: bigint;
-  /** Income above spending; 0 otherwise. */
-  readonly savedMinor: bigint;
-  /** Spending above income; 0 otherwise. */
-  readonly shortfallMinor: bigint;
 }
 
-export interface FlowOptions {
-  readonly includePending: boolean;
+export interface FlowInput {
+  readonly shape: SpendingShape;
+  /** The uncategorised inflow of the counted accounts. */
+  readonly income: readonly UncategorizedIncome[];
+  /** The net of the Transfer bookings per owned account. */
+  readonly transfers: readonly AccountTransfers[];
+  readonly accounts: SpendingAccounts;
   readonly groupSmallShares: boolean;
 }
 
@@ -62,48 +69,71 @@ function node(
   return { key: `${side}:${key}`, label, kind, hue, minor, side };
 }
 
-export function shapeFlow(shape: SpendingShape, income: readonly UncategorizedIncome[], options: FlowOptions): Flow {
-  const inflow = (pending: boolean) =>
-    income
-      .filter((item) => item.currency === shape.currency && item.pending === pending)
-      .reduce((total, { incomeMinor }) => total + BigInt(incomeMinor), 0n);
-  const uncategorized = inflow(false);
-  const pending = options.includePending ? inflow(true) : 0n;
-
+/** The left nodes that are income, largest category first, and what they add up to. */
+function incomeNodes({ shape, income, groupSmallShares }: FlowInput): { readonly nodes: readonly FlowNode[]; readonly minor: bigint } {
+  const uncategorized = income
+    .filter(({ currency }) => currency === shape.currency)
+    .reduce((total, { incomeMinor }) => total + BigInt(incomeMinor), 0n);
   // `shape.income` holds categories with a negative net outflow: their income is its absolute value.
   const categories = shape.income
     .map((slice) => node('left', slice.key, slice.label, 'category', -slice.minor, slice.hue))
-    .filter(({ minor }) => minor > 0n)
     .sort(byMinorDescending);
-  const incomeMinor = sum(categories) + uncategorized + pending;
-  const small = ({ minor }: FlowNode) => options.groupSmallShares && minor * 100n < incomeMinor * smallSharePercent;
-  const grouped = sum(categories.filter(small));
+  const minor = sum(categories) + uncategorized;
+  const small = (category: FlowNode) => groupSmallShares && category.minor * 100n < minor * smallSharePercent;
+  return {
+    nodes: [
+      ...categories.filter((category) => !small(category)),
+      node('left', 'other', 'Other', 'other', sum(categories.filter(small))),
+      node('left', 'uncategorized', 'Uncategorized', 'uncategorized', uncategorized),
+    ],
+    minor,
+  };
+}
 
-  const spendingMinor = shape.totalMinor;
-  const savedMinor = incomeMinor > spendingMinor ? incomeMinor - spendingMinor : 0n;
-  const shortfallMinor = spendingMinor > incomeMinor ? spendingMinor - incomeMinor : 0n;
+/** The transfer nodes of both sides, savings accounts largest first before the other accounts, and the net on the counted accounts. */
+function transferNodes({ shape, transfers, accounts }: FlowInput) {
+  const nets = new Map(
+    transfers.filter(({ currency }) => currency === shape.currency).map((item) => [item.accountId, BigInt(item.netMinor)]),
+  );
+  const counted = accounts.counted.reduce((total, { id }) => total + (nets.get(id) ?? 0n), 0n);
+  const savings = accounts.savings.map(({ id, displayName }) => ({ id, name: displayName, minor: nets.get(id) ?? 0n }));
+  const other = counted + sum(savings);
+  return {
+    counted,
+    left: [
+      ...savings.map(({ id, name, minor }) => node('left', id, `From ${name}`, 'transfer', -minor)).sort(byMinorDescending),
+      node('left', 'otherAccounts', 'From other accounts', 'transfer', other),
+    ],
+    right: [
+      ...savings.map(({ id, name, minor }) => node('right', id, `To ${name}`, 'transfer', minor)).sort(byMinorDescending),
+      node('right', 'otherAccounts', 'To other accounts', 'transfer', -other),
+    ],
+  };
+}
+
+export function shapeFlow(input: FlowInput): Flow {
+  const { shape, accounts } = input;
+  const income = incomeNodes(input);
+  const transfers = transferNodes(input);
+  const balance = income.minor - shape.totalMinor + transfers.counted;
+  const only = accounts.counted.length === 1 ? accounts.counted[0]?.displayName : undefined;
 
   const left = [
-    ...categories.filter((category) => !small(category)),
-    node('left', 'other', 'Other', 'other', grouped),
-    node('left', 'uncategorized', 'Uncategorized', 'uncategorized', uncategorized),
-    node('left', 'pending', 'Pending', 'pending', pending),
-    node('left', 'fromSavings', 'From savings', 'fromSavings', shortfallMinor),
+    ...income.nodes,
+    ...transfers.left,
+    node('left', 'balance', only === undefined ? 'From balance' : `From ${only} balance`, 'balance', -balance),
   ].filter(({ minor }) => minor > 0n);
   const right = [
     ...shape.slices.map((slice) => node('right', slice.key, slice.label, slice.kind, slice.minor, slice.hue)),
-    node('right', 'saved', 'Saved', 'saved', savedMinor),
+    ...transfers.right,
+    node('right', 'leftOver', only === undefined ? 'Left over' : `Left on ${only}`, 'leftOver', balance),
   ].filter(({ minor }) => minor > 0n);
-  // The larger of income and spending (`Math.max` takes no `bigint`).
-  const middleMinor = spendingMinor + savedMinor;
 
   return {
     left,
-    middle: node('middle', 'total', 'Total', 'total', middleMinor),
+    middle: node('middle', 'total', 'Total', 'total', sum(left)),
     right,
-    incomeMinor,
-    spendingMinor,
-    savedMinor,
-    shortfallMinor,
+    incomeMinor: income.minor,
+    spendingMinor: shape.totalMinor,
   };
 }
