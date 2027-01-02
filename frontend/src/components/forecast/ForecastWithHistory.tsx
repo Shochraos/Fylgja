@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { NetWorthForecastChart } from './NetWorthForecastChart';
 
 /** How far back the chart's actual line reaches, in month ends. */
-const pastMonths = 6;
+export const pastMonths = 6;
 
 interface ForecastWithHistoryProps {
   readonly forecast: ReadyForecast;

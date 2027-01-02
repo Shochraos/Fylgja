@@ -11,21 +11,22 @@ import { sliceSwatch } from './slice-style';
 // with an arrow, or "not synced" when the comparison period is not covered.
 // Spending more reads as negative, spending less as positive. Categories with
 // a negative total follow as income, with a plus sign (ruling 17). Bars are
-// HTML: each is as wide as its part of the largest slice.
+// HTML: each is as wide as its part of the largest slice, and at least wide
+// enough to show its colour inside the outline.
 
 /** The comparison period's spending per slice key; `'unsynced'` when that period is not covered. */
 export type Comparison = ReadonlyMap<string, bigint> | 'unsynced';
 
 /**
  * The comparison period's spending per slice key of `shape`: each category by its ID, Uncategorized,
- * and Other as the sum of the same categories that form Other now. Pending is not compared.
+ * and Other as the sum of the same categories that form Other now.
  */
 export function comparisonOf(
   totals: readonly SpendingTotal[],
   shape: SpendingShape,
   categories: readonly Category[],
 ): ReadonlyMap<string, bigint> {
-  const before = shapeSpending(totals, { currency: shape.currency, groupSmallShares: false, includePending: false, categories });
+  const before = shapeSpending(totals, { currency: shape.currency, groupSmallShares: false, categories });
   const byKey = new Map<string, bigint>([...before.slices, ...before.income].map((slice) => [slice.key, slice.minor]));
   const grouped = new Set(shape.grouped);
   const other = [...byKey].reduce((sum, [key, minor]) => (grouped.has(key) ? sum + minor : sum), 0n);
@@ -49,7 +50,7 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
   const shown = useShownAmount();
   const { slices, income, currency } = shape;
   const largest = largestSlice(slices);
-  // Pending is drawn last whatever its size; the ranking orders every slice by amount.
+  // Other is drawn last whatever its size; the ranking orders every slice by amount.
   const ranked = [...slices].sort((a, b) => (a.minor > b.minor ? -1 : a.minor < b.minor ? 1 : 0));
   const total = shown(shape.totalMinor.toString(), currency);
   const label =
@@ -67,12 +68,14 @@ export function CategoryRankingChart({ shape, comparison, period }: CategoryRank
           </span>
           <span className="col-span-2 h-2 overflow-hidden rounded-full bg-muted @2xl/card:order-2 @2xl/card:col-span-5">
             <span
-              className={cn('block h-full w-(--bar) rounded-full', sliceSwatch(slice))}
-              style={{ '--bar': barWidth(slice.minor, largest?.minor ?? 0n), '--category-hue': slice.hue ?? undefined } as CSSProperties}
+              className={cn('block h-full w-(--bar) min-w-1 rounded-full', sliceSwatch(slice))}
+              style={
+                { '--bar': barWidth(slice.minor, largest?.minor ?? 0n), '--category-colour': slice.colour ?? undefined } as CSSProperties
+              }
             />
           </span>
           <span className="col-span-2 text-xs tabular-nums @2xl/card:order-4 @2xl/card:col-span-2 @2xl/card:text-right">
-            {slice.kind === 'pending' ? null : <Change slice={slice} comparison={comparison} currency={currency} />}
+            <Change slice={slice} comparison={comparison} currency={currency} />
           </span>
         </li>
       ))}

@@ -25,14 +25,15 @@ import { useOverview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
 import { useShownAmount } from '@/lib/shown-amount';
+import { askedAccounts, spendingAccounts } from '@/lib/spending-accounts';
 import { monthDays } from '@/lib/spending-periods';
 import { chooseCurrency } from '@/lib/spending-shape';
 import { CategoryCreateForm } from './CategoryCreateForm';
 import { BuiltInRow, CategoryRow, type EditStart } from './CategoryRow';
 
 // The panel's category manager (spec, Right panel): the create row, the own
-// categories by name with this month's booked count and amount over every
-// owned account (ruling 11; Uncategorized counts outgoing bookings only,
+// categories by name with this month's booked count and amount over the
+// accounts the charts count (ruling 11; Uncategorized counts outgoing bookings only,
 // ruling 12), one row edited at a time, Delete behind a confirmation, and the
 // built-ins apart. Transfer is never spending, so it shows no figures.
 
@@ -40,18 +41,21 @@ type Figures = (categoryId: string | null) => string | undefined;
 
 /** This month's figures per category as “<count> this month · <amount>” in the month's main currency. */
 function useMonthFigures(): Figures {
-  const month = useSpending(monthDays(todayInBerlin().slice(0, 7)), { pending: false });
-  // The page reads the overview with these buckets already; nothing is spent yet when there are no totals.
+  // The page reads the overview with these buckets already. It decides which accounts count, so the figures wait for it.
   const overview = useOverview({ investments: true, liabilities: true });
+  const accounts = overview.data === undefined ? undefined : spendingAccounts(ownedBankAccounts(overview.data));
+  const month = useSpending(monthDays(todayInBerlin().slice(0, 7)), {
+    accounts: accounts === undefined ? null : askedAccounts(accounts),
+    enabled: accounts !== undefined,
+  });
   const shown = useShownAmount();
   const totals = month.data?.totals;
-  if (totals === undefined) return () => undefined;
-  const currency = chooseCurrency(totals) ?? (overview.data === undefined ? undefined : ownedBankAccounts(overview.data)[0]?.currency);
+  if (accounts === undefined || totals === undefined) return () => undefined;
+  // Nothing is spent yet when there are no totals.
+  const currency = chooseCurrency(totals) ?? accounts.counted[0]?.currency;
   if (currency === undefined) return () => undefined;
   return (categoryId) => {
-    const total: SpendingTotal | undefined = totals.find(
-      (item) => item.categoryId === categoryId && item.currency === currency && !item.pending,
-    );
+    const total: SpendingTotal | undefined = totals.find((item) => item.categoryId === categoryId && item.currency === currency);
     return `${total?.count ?? 0} this month · ${shown(total?.spentMinor ?? '0', currency)}`;
   };
 }
@@ -97,8 +101,8 @@ function ManagerBody({ categories }: { readonly categories: readonly Category[] 
     .filter((category) => category.builtIn === null)
     .sort((a, b) => a.name.localeCompare(b.name, locale, { sensitivity: 'base' }));
   const transfer = categories.find((category) => category.builtIn === 'transfer');
-  // Transfer is drawn with its icon, never its colour: only the own categories' hues are in use.
-  const huesOf = (others: readonly Category[]) => new Set(others.map(({ hue }) => hue));
+  // Transfer is drawn with its icon, never its colour: only the own categories' colours are in use.
+  const coloursOf = (others: readonly Category[]) => new Set(others.map(({ colour }) => colour));
 
   return (
     <>
@@ -111,7 +115,7 @@ function ManagerBody({ categories }: { readonly categories: readonly Category[] 
               category={category}
               figures={figures(category.id)}
               editing={edit?.id === category.id ? edit.start : null}
-              used={huesOf(own.filter(({ id }) => id !== category.id))}
+              used={coloursOf(own.filter(({ id }) => id !== category.id))}
               refocus={refocus === category.id}
               onEdit={(start) => setEdit({ id: category.id, start })}
               onEditDone={() => {

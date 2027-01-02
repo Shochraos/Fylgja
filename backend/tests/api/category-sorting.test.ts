@@ -43,9 +43,9 @@ function withSorter(run: (fixture: Fixture) => Promise<void>, options: ApiServer
     const accountId = await seedBankAccount(sql, alice.userId, { loginId: null, key: 'main' });
     const runId = await seedRun(sql, accountId);
     await sql`
-      insert into categories (id, user_id, name, hue, built_in)
-      values (${food}, ${alice.userId}, 'Food', 225, null), (${energy}, ${alice.userId}, 'Energy', 225, null),
-        (${transfer}, ${alice.userId}, 'Transfer', 110, 'transfer')`;
+      insert into categories (id, user_id, name, colour, built_in)
+      values (${food}, ${alice.userId}, 'Food', '#1a99bf', null), (${energy}, ${alice.userId}, 'Energy', '#1a99bf', null),
+        (${transfer}, ${alice.userId}, 'Transfer', '#b0b257', 'transfer')`;
     await run({ server, sql, alice, accountId, add: (...bookings) => seedNamed(sql, accountId, runId, bookings) });
   }, options);
 }

@@ -1,5 +1,6 @@
 import { EllipsisIcon, KeyRoundIcon, ShieldIcon, ShieldOffIcon, Trash2Icon, UserCheckIcon, UserXIcon } from 'lucide-react';
 import { Fragment, useId, useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { UserAvatar } from '@/components/shell/UserAvatar';
 import { Badge } from '@/components/ui/badge';
@@ -48,12 +49,16 @@ export function UserRow({ user, self }: UserRowProps) {
         </ItemMedia>
         <ItemContent>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <ItemTitle id={titleId}>{user.displayName}</ItemTitle>
+            <ItemTitle id={titleId}>
+              <FullText>{user.displayName}</FullText>
+            </ItemTitle>
             {self ? <Badge variant="outline">You</Badge> : null}
             {user.isAdmin ? <Badge variant="secondary">Admin</Badge> : null}
             {user.disabled ? <Badge variant="warning">Disabled</Badge> : null}
           </div>
-          <ItemDescription>{user.username}</ItemDescription>
+          <ItemDescription clamp={false}>
+            <FullText lines={2}>{user.username}</FullText>
+          </ItemDescription>
           <ItemDescription>
             {/* The line wraps only between parts, and a no-break space keeps each dot with the part before it. */}
             {parts.map((part, index) => (

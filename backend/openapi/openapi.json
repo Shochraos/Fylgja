@@ -9120,10 +9120,9 @@
                               }
                             ]
                           },
-                          "hue": {
-                            "maximum": 359,
-                            "minimum": 0,
-                            "type": "integer"
+                          "colour": {
+                            "pattern": "^#[0-9a-f]{6}$",
+                            "type": "string"
                           },
                           "id": {
                             "type": "string"
@@ -9135,7 +9134,7 @@
                         "required": [
                           "id",
                           "name",
-                          "hue",
+                          "colour",
                           "builtIn"
                         ],
                         "type": "object"
@@ -9207,7 +9206,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "hue": {},
+                  "colour": {},
                   "name": {}
                 },
                 "type": "object"
@@ -9938,7 +9937,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "hue": {},
+                  "colour": {},
                   "name": {}
                 },
                 "type": "object"
@@ -10066,7 +10065,7 @@
             "description": "categoryNameTaken, categoryBuiltIn"
           }
         },
-        "summary": "Rename one of your categories or change its hue"
+        "summary": "Rename one of your categories or change its colour"
       }
     },
     "/api/depots/{id}": {
@@ -21980,9 +21979,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22015,7 +22011,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
@@ -22027,9 +22022,6 @@
                           "additionalProperties": false,
                           "properties": {
                             "groupSmallShares": {
-                              "type": "boolean"
-                            },
-                            "includePending": {
                               "type": "boolean"
                             },
                             "layout": {
@@ -22121,7 +22113,6 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending",
                             "layout"
                           ],
                           "type": "object"
@@ -22461,9 +22452,6 @@
                       "panelOpen": {
                         "type": "boolean"
                       },
-                      "shadeWeekends": {
-                        "type": "boolean"
-                      },
                       "showPreviousMonth": {
                         "type": "boolean"
                       },
@@ -22495,7 +22483,6 @@
                       "trendAccounts",
                       "showProjection",
                       "showPreviousMonth",
-                      "shadeWeekends",
                       "countInvestments",
                       "subtractCreditCards",
                       "history",
@@ -22507,9 +22494,6 @@
                     "additionalProperties": false,
                     "properties": {
                       "groupSmallShares": {
-                        "type": "boolean"
-                      },
-                      "includePending": {
                         "type": "boolean"
                       },
                       "layout": {
@@ -22613,7 +22597,6 @@
                     "required": [
                       "panelOpen",
                       "groupSmallShares",
-                      "includePending",
                       "layout"
                     ],
                     "type": "object"
@@ -22864,9 +22847,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22899,7 +22879,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
@@ -22911,9 +22890,6 @@
                           "additionalProperties": false,
                           "properties": {
                             "groupSmallShares": {
-                              "type": "boolean"
-                            },
-                            "includePending": {
                               "type": "boolean"
                             },
                             "layout": {
@@ -23005,7 +22981,6 @@
                           "required": [
                             "panelOpen",
                             "groupSmallShares",
-                            "includePending",
                             "layout"
                           ],
                           "type": "object"
@@ -23912,29 +23887,6 @@
                 }
               ]
             }
-          },
-          {
-            "in": "query",
-            "name": "pending",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "type": "array"
-                }
-              ]
-            }
           }
         ],
         "responses": {
@@ -23962,9 +23914,6 @@
                           "currency": {
                             "type": "string"
                           },
-                          "pending": {
-                            "type": "boolean"
-                          },
                           "spentMinor": {
                             "pattern": "^-?(0|[1-9][0-9]*)$",
                             "type": "string"
@@ -23973,9 +23922,34 @@
                         "required": [
                           "currency",
                           "categoryId",
-                          "pending",
                           "spentMinor",
                           "count"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "transfers": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "accountId": {
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "netMinor": {
+                            "pattern": "^-?[1-9][0-9]*$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "accountId",
+                          "currency",
+                          "netMinor"
                         ],
                         "type": "object"
                       },
@@ -23996,14 +23970,10 @@
                           "incomeMinor": {
                             "pattern": "^[1-9][0-9]*$",
                             "type": "string"
-                          },
-                          "pending": {
-                            "type": "boolean"
                           }
                         },
                         "required": [
                           "currency",
-                          "pending",
                           "incomeMinor",
                           "count"
                         ],
@@ -24014,13 +23984,14 @@
                   },
                   "required": [
                     "totals",
-                    "uncategorizedIncome"
+                    "uncategorizedIncome",
+                    "transfers"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "Spending per category and the uncategorised inflow"
+            "description": "Spending per category, the uncategorised inflow and the transfers per account"
           },
           "400": {
             "content": {
@@ -24188,29 +24159,6 @@
                 }
               ]
             }
-          },
-          {
-            "in": "query",
-            "name": "pending",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "prefixItems": [
-                    {
-                      "type": "string"
-                    }
-                  ],
-                  "type": "array"
-                }
-              ]
-            }
           }
         ],
         "responses": {
@@ -24245,9 +24193,6 @@
                                 "currency": {
                                   "type": "string"
                                 },
-                                "pending": {
-                                  "type": "boolean"
-                                },
                                 "spentMinor": {
                                   "pattern": "^-?(0|[1-9][0-9]*)$",
                                   "type": "string"
@@ -24256,7 +24201,6 @@
                               "required": [
                                 "currency",
                                 "categoryId",
-                                "pending",
                                 "spentMinor",
                                 "count"
                               ],
@@ -24629,6 +24573,12 @@
                                 "pattern": "^-?(0|[1-9][0-9]*)$",
                                 "type": "string"
                               },
+                              "bankReference": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "bookingDate": {
                                 "format": "date",
                                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
@@ -24653,6 +24603,12 @@
                                   {
                                     "type": "null"
                                   }
+                                ]
+                              },
+                              "counterparty": {
+                                "type": [
+                                  "string",
+                                  "null"
                                 ]
                               },
                               "currency": {
@@ -24720,6 +24676,8 @@
                               "amountMinor",
                               "currency",
                               "description",
+                              "counterparty",
+                              "bankReference",
                               "categoryId",
                               "categorySource",
                               "suggestedCategoryId",
@@ -24750,6 +24708,12 @@
                                 "pattern": "^-?(0|[1-9][0-9]*)$",
                                 "type": "string"
                               },
+                              "bankReference": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "bookingDate": {
                                 "anyOf": [
                                   {
@@ -24761,6 +24725,9 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "counterparty": {
+                                "type": "null"
                               },
                               "currency": {
                                 "type": "string"
@@ -24801,7 +24768,9 @@
                               "valueDate",
                               "amountMinor",
                               "currency",
-                              "description"
+                              "description",
+                              "counterparty",
+                              "bankReference"
                             ],
                             "type": "object"
                           }

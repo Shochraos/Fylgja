@@ -1,4 +1,4 @@
-import type { Category, SpendingTotal } from './category-reads';
+import type { Category, SpendingTotal, UncategorizedIncome } from './category-reads';
 
 export type { SpendingTotal } from './category-reads';
 
@@ -9,31 +9,29 @@ export type { SpendingTotal } from './category-reads';
 // A negative total (refunds above purchases, or a category the user fills with
 // income) never becomes a slice: it goes to `income`, and the total, the shares
 // and the small-share threshold leave it out (ruling 17). With `groupSmallShares`,
-// categories under 3 % of the total join one Other slice; Uncategorized and
-// Pending keep their own (ruling 10). Pending entries form one Pending slice and
-// only with `includePending`.
+// categories under 3 % of the total join one Other slice; Uncategorized keeps its
+// own (ruling 10). Only booked entries count.
 
 export interface Slice {
-  /** Unique within the shape: the category ID, `uncategorized`, `other` or `pending`. */
+  /** Unique within the shape: the category ID, `uncategorized` or `other`. */
   readonly key: string;
   readonly label: string;
   /** The category of a `category` slice; `null` for the others. */
   readonly categoryId: string | null;
-  /** The category's hue, 0 to 359; `null` for Uncategorized, Other and Pending (`muted-foreground`). */
-  readonly hue: number | null;
-  readonly kind: 'category' | 'uncategorized' | 'other' | 'pending';
+  /** The category's colour, `#rrggbb`; `null` for Uncategorized and Other (`muted-foreground`). */
+  readonly colour: string | null;
+  readonly kind: 'category' | 'uncategorized' | 'other';
   /** The net outflow in minor units; negative only in `income`. */
   readonly minor: bigint;
   /** The slice's part of `totalMinor` in basis points, rounded half up; 0 in `income`. */
   readonly share: number;
-  /** The bookings (and pending entries) summed into the slice. */
+  /** The bookings summed into the slice. */
   readonly count: number;
 }
 
 export interface ShapeOptions {
   readonly currency: string;
   readonly groupSmallShares: boolean;
-  readonly includePending: boolean;
   /** The user's categories, for names and colours. */
   readonly categories: readonly Category[];
 }
@@ -42,7 +40,7 @@ export interface SpendingShape {
   readonly currency: string;
   /** The sum of the slices: what the headline says was spent. */
   readonly totalMinor: bigint;
-  /** Largest first; then Other, then Pending. */
+  /** Largest first; then Other. */
   readonly slices: readonly Slice[];
   /** Categories with a negative total, largest income first. */
   readonly income: readonly Slice[];
@@ -66,7 +64,7 @@ interface Part {
   readonly key: string;
   readonly label: string;
   readonly categoryId: string | null;
-  readonly hue: number | null;
+  readonly colour: string | null;
   readonly kind: Slice['kind'];
   minor: bigint;
   count: number;
@@ -76,7 +74,7 @@ const uncategorizedPart = (): Part => ({
   key: 'uncategorized',
   label: 'Uncategorized',
   categoryId: null,
-  hue: null,
+  colour: null,
   kind: 'uncategorized',
   minor: 0n,
   count: 0,
@@ -85,17 +83,10 @@ const uncategorizedPart = (): Part => ({
 export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOptions): SpendingShape {
   const named = new Map(options.categories.filter(({ builtIn }) => builtIn === null).map((category) => [category.id, category]));
   const parts = new Map<string, Part>();
-  const pending: Part = { key: 'pending', label: 'Pending', categoryId: null, hue: null, kind: 'pending', minor: 0n, count: 0 };
 
   for (const total of totals) {
     if (total.currency !== options.currency) continue;
     const minor = BigInt(total.spentMinor);
-    if (total.pending) {
-      if (!options.includePending) continue;
-      pending.minor += minor;
-      pending.count += total.count;
-      continue;
-    }
     // Transfer is never spending; a category deleted since the read counts as Uncategorized.
     const category = total.categoryId === null ? undefined : named.get(total.categoryId);
     if (total.categoryId !== null && category === undefined && options.categories.some(({ id }) => id === total.categoryId)) continue;
@@ -104,7 +95,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
       parts.get(key) ??
       (category === undefined
         ? uncategorizedPart()
-        : { key, label: category.name, categoryId: category.id, hue: category.hue, kind: 'category' as const, minor: 0n, count: 0 });
+        : { key, label: category.name, categoryId: category.id, colour: category.colour, kind: 'category' as const, minor: 0n, count: 0 });
     part.minor += minor;
     part.count += total.count;
     parts.set(key, part);
@@ -112,8 +103,7 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
 
   const positive = [...parts.values()].filter(({ minor }) => minor > 0n);
   const income = [...parts.values()].filter(({ minor }) => minor < 0n).sort((a, b) => byMinorDescending(b, a));
-  const counted = options.includePending && pending.minor > 0n ? [...positive, pending] : positive;
-  const totalMinor = counted.reduce((sum, { minor }) => sum + minor, 0n);
+  const totalMinor = positive.reduce((sum, { minor }) => sum + minor, 0n);
 
   const small = (part: Part) => options.groupSmallShares && part.kind === 'category' && part.minor * 100n < totalMinor * smallSharePercent;
   const kept = positive.filter((part) => !small(part)).sort(byMinorDescending);
@@ -126,19 +116,19 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
             key: 'other',
             label: 'Other',
             categoryId: null,
-            hue: null,
+            colour: null,
             kind: 'other',
             minor: grouped.reduce((sum, { minor }) => sum + minor, 0n),
             count: grouped.reduce((sum, { count }) => sum + count, 0),
           },
         ];
-  const ordered = [...kept, ...other, ...(counted.includes(pending) ? [pending] : [])];
+  const ordered = [...kept, ...other];
 
   const slice = (part: Part, share: number): Slice => ({
     key: part.key,
     label: part.label,
     categoryId: part.categoryId,
-    hue: part.hue,
+    colour: part.colour,
     kind: part.kind,
     minor: part.minor,
     share,
@@ -154,24 +144,24 @@ export function shapeSpending(totals: readonly SpendingTotal[], options: ShapeOp
 }
 
 /**
- * The item with the largest `minor`, the first of equals; `undefined` for none. Other and Pending count
+ * The item with the largest `minor`, the first of equals; `undefined` for none. Other counts
  * like any slice, so every chart's text alternative names the same largest slice.
  */
 export function largestSlice<T extends { readonly minor: bigint }>(items: readonly T[]): T | undefined {
   return items.reduce<T | undefined>((top, item) => (top === undefined || item.minor > top.minor ? item : top), undefined);
 }
 
-/** The currencies of `totals`, alphabetical. */
-export function spendingCurrencies(totals: readonly SpendingTotal[]): string[] {
-  return [...new Set(totals.map(({ currency }) => currency))].sort();
+/** The currencies of `items`, alphabetical. */
+export function spendingCurrencies(items: readonly { readonly currency: string }[]): string[] {
+  return [...new Set(items.map(({ currency }) => currency))].sort();
 }
 
-/** The currency in which the `amount` of `totals` adds up to the most; ties alphabetical; `null` without totals. */
-function largestCurrency(totals: readonly SpendingTotal[], amount: (minor: bigint) => bigint): string | null {
+/** The currency in which `amounts` add up to the most; ties alphabetical; `null` without amounts. */
+function largestCurrency(amounts: readonly { readonly currency: string; readonly minor: bigint }[]): string | null {
   const sums = new Map<string, bigint>();
-  for (const { currency, spentMinor } of totals) sums.set(currency, (sums.get(currency) ?? 0n) + amount(BigInt(spentMinor)));
+  for (const { currency, minor } of amounts) sums.set(currency, (sums.get(currency) ?? 0n) + minor);
   let chosen: string | null = null;
-  for (const currency of spendingCurrencies(totals)) {
+  for (const currency of spendingCurrencies(amounts)) {
     if (chosen === null || (sums.get(currency) ?? 0n) > (sums.get(chosen) ?? 0n)) chosen = currency;
   }
   return chosen;
@@ -179,7 +169,17 @@ function largestCurrency(totals: readonly SpendingTotal[], amount: (minor: bigin
 
 /** The currency with the largest spending (positive totals summed); ties alphabetical; `null` without totals. */
 export function chooseCurrency(totals: readonly SpendingTotal[]): string | null {
-  return largestCurrency(totals, (minor) => (minor > 0n ? minor : 0n));
+  return largestCurrency(
+    totals.map(({ currency, spentMinor }) => {
+      const minor = BigInt(spentMinor);
+      return { currency, minor: minor > 0n ? minor : 0n };
+    }),
+  );
+}
+
+/** The currency with the largest uncategorised income; ties alphabetical; `null` without any. */
+export function chooseIncomeCurrency(income: readonly UncategorizedIncome[]): string | null {
+  return largestCurrency(income.map(({ currency, incomeMinor }) => ({ currency, minor: BigInt(incomeMinor) })));
 }
 
 /**
@@ -188,5 +188,11 @@ export function chooseCurrency(totals: readonly SpendingTotal[]): string | null 
  */
 export function chooseMonthCurrency(month: readonly SpendingTotal[], totals: readonly SpendingTotal[]): string | null {
   const spentIn = [month, totals].find((some) => some.some(({ spentMinor }) => BigInt(spentMinor) > 0n));
-  return spentIn === undefined ? largestCurrency(totals, (minor) => (minor < 0n ? -minor : minor)) : chooseCurrency(spentIn);
+  if (spentIn !== undefined) return chooseCurrency(spentIn);
+  return largestCurrency(
+    totals.map(({ currency, spentMinor }) => {
+      const minor = BigInt(spentMinor);
+      return { currency, minor: minor < 0n ? -minor : minor };
+    }),
+  );
 }

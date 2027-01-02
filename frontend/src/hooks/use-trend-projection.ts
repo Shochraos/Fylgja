@@ -12,12 +12,22 @@ interface TrendProjectionInput {
   readonly trendAccounts: readonly string[] | null;
   /** Coming up's entry count, so the projection shares its read: the next income is the same for any count. */
   readonly upcomingLimit: number;
+  /** The currency of the balance the projection continues; `null` while there is none. */
+  readonly currency: string | null;
+}
+
+interface ShownProjection {
+  /** `null` while the trend shows no projection, or none is read yet. */
+  readonly projection: TrendProjection | null;
+  /** A newer answer is on its way. */
+  readonly stale: boolean;
 }
 
 /**
  * The month trend's projection: read only for the current month with the
- * option on and when every trend account can be forecast (`forecastAccounts`);
- * `null` otherwise and while the days are not read.
+ * option on and when every trend account can be forecast (`forecastAccounts`).
+ * After another choice of accounts the previous projection stays until the new
+ * one arrives.
  */
 export function useTrendProjection({
   month,
@@ -26,11 +36,13 @@ export function useTrendProjection({
   overview,
   trendAccounts,
   upcomingLimit,
-}: TrendProjectionInput): TrendProjection | null {
-  const accounts = forecastAccounts(overview, trendAccounts);
-  const enabled = shown && month === current && accounts !== null;
-  const days = useForecastDays(month, accounts ?? [], enabled);
-  const upcoming = useForecastUpcoming(accounts ?? [], enabled, upcomingLimit);
-  // A held-back query still answers what it cached earlier, so the switch and the month decide here.
-  return enabled ? trendProjection(days.data, upcoming.data) : null;
+  currency,
+}: TrendProjectionInput): ShownProjection {
+  const accounts = shown && month === current ? forecastAccounts(overview, trendAccounts) : null;
+  const days = useForecastDays(month, accounts);
+  const upcoming = useForecastUpcoming(accounts, upcomingLimit);
+  return {
+    projection: trendProjection(days.data, upcoming.data, currency),
+    stale: days.isPlaceholderData || upcoming.isPlaceholderData,
+  };
 }

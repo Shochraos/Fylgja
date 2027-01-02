@@ -1,6 +1,7 @@
 import { ClockIcon, EllipsisIcon, FileUpIcon, KeyRoundIcon, PencilIcon, RefreshCwIcon, Trash2Icon, WalletIcon } from 'lucide-react';
 import { Fragment, useId, useRef, useState } from 'react';
 import { FailureAlert } from '@/components/auth/FailureAlert';
+import { FullText } from '@/components/FullText';
 import { SyncStateBadge } from '@/components/shell/SyncStateBadge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -81,7 +82,9 @@ export function BankLoginRow({ login, onChooseAccounts, listingPending, listingF
         </ItemMedia>
         <ItemContent>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <ItemTitle id={titleId}>{login.label}</ItemTitle>
+            <ItemTitle id={titleId}>
+              <FullText>{login.label}</FullText>
+            </ItemTitle>
             <SyncStateBadge state={state.state} label={syncLabelOf(state, new Date(), locale)} />
           </div>
           <ItemDescription>

@@ -198,10 +198,10 @@ The share change, the revoke and `postgres-account-detach.ts` call `postgres-own
 | `postgres-sorting-reads.ts` | What a sorting run decides on: the categories chosen by hand and the bookings without a category or a refusal, on accounts the user owns. Also the sorting state for the API, and the newest bank read or import. |
 | `postgres-sorting-writes.ts` | Stores a run, at most 1,000 rows per statement: it adds automatic categories, replaces the user's `category_suggestions` and records the outcome in `category_sorting`. It fails after 10 seconds of waiting for a lock, because the runs of all users go one after another. Also the switch, which deletes the suggestions when it goes off. |
 | `postgres-sorting-locks.ts` | The locks of both writes, see [Lock order](#lock-order). |
-| `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns. |
+| `postgres-spending-reads.ts` | Spending rows per month for the accounts a user owns, from booked entries only, and for a period the net of the Transfer bookings per account, both in one snapshot. |
 | `postgres-transaction-reads.ts` | One page of the booked and pending entries of the accounts a user owns, chosen as `postgres-spending-reads.ts` chooses them. One SQL `union all` filters, orders and pages them, with the source of each category, the suggestion, the count per filter and the month's uncategorised count. |
-| `pending-entry-day.ts` | Places every pending entry on today for both reads, whatever date the bank gave it. |
-| `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of both reads and of the net worth reads, because no sync replaces them any more. |
+| `pending-entry-day.ts` | Places every pending entry on today for the transaction reads, whatever date the bank gave it. |
+| `pending-entry-account.ts` | Leaves the pending entries of an account that no bank login syncs out of the transaction reads and of the net worth reads, because no sync replaces them any more. |
 | `postgres-booking-export.ts` | The booked bookings of the accounts a user owns or co-owns, with that user's own category names. |
 
 ### Net worth and forecast reads
@@ -290,7 +290,7 @@ These folders under `backend/src/` hold rules that neither read nor write anythi
 | `manual-accounts/manual-input.ts` | Names, currency, bounded amounts and paid-in, and entry days from 1900-01-01 to today. |
 | `manual-accounts/manual-limits.ts` | The limits of manual banks, accounts and entries. |
 | `manual-accounts/reported-paid-in.ts` | Paid-in is reported only for securities. |
-| `categories/category-rules.ts` | Names, the hue range, the built-in Transfer category and the limits. |
+| `categories/category-rules.ts` | Names, the form of a colour, the built-in Transfer category and the limits. |
 | `categories/spending.ts` | The net for a category, outgoing only for Uncategorized, Transfer left out, and the uncategorised inflow. |
 | `categories/sorting-kinds.ts` | Who set a category, what the model could do in a run, and the number of payees it needs. |
 | `categories/sorted-payees.ts` | What the categories chosen by hand say about payees: the known ones, and the model's examples. Also what the model sees of a booking. |
@@ -690,7 +690,7 @@ The frontend takes backend types only by `import type`: `AppType` from `backend/
 | Page | Components | Reads, writes and rules in `lib/` |
 | --- | --- | --- |
 | Dashboard | `components/dashboard/` | `dashboard-reads.ts`, `view-options.ts` |
-| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-flow.ts` |
+| Categories | `components/categories/` | `category-reads.ts`, `category-writes.ts`, `assignment-undo.ts` (assigning, confirming and Undo with their toasts), `category-sorting.ts` (the switch and the runs of automatic categories), `goal-tagging.ts`, `spending-accounts.ts` (which accounts the spending figures count), `spending-flow.ts` |
 | Forecast | `components/forecast/` | `forecast-reads.ts`, `forecast-writes.ts`, `forecast-model.ts` (the state of the model's runs and the request for one), `recurring-choices.ts` (the choices on monthly payments), `day-transactions.ts`, and `dashboard-reads.ts` for the calendar's days; without I/O `forecast-figures.ts`, `forecast-calendar.ts`, `calendar-entries.ts`, `forecast-tile-line.ts`, `forecast-entry-keys.ts`, `forecast-currency.ts`, `forecast-amount-input.ts`, `return-input.ts`, `event-form.ts` and `event-occurrence.ts` |
 | Goals | `components/goals/` | `goal-reads.ts`, `goal-writes.ts`, `goal-match.ts`; without I/O `goal-accounts.ts`, `goal-form.ts` and `goal-figures.ts` |
 | Settings | `components/settings/` | See [Settings and administration](#settings-and-administration) |
@@ -765,7 +765,7 @@ These cards of `components/dashboard/` show data that another page or card shows
 | --- | --- |
 | Account (`AccountCard.tsx`) | One owned bank account with the overview's balance (and its balance after pending while something is pending), and this month's balance line and newest entries from the dashboard's cash-balance and transactions reads for that account. |
 | Depot (`DepotCard.tsx`) | One depot of the overview, shared ones included (`lib/depot-card-depots.ts`), with the overview's value and the holdings of its newest statement. `lib/decimal-text.ts` formats their quantities from the decimal strings. |
-| Category (`CategoryCard.tsx`) | One of the user's own categories: this month's figure and the last six months, both from one `GET /api/spending/monthly`, with the Categories page's rules (`lib/spending-shape.ts`, `lib/spending-coverage.ts`) and its Over time chart for that category alone. |
+| Category (`CategoryCard.tsx`) | One of the user's own categories: this month's figure and the last six months, both from one `GET /api/spending/monthly`, with the Categories page's rules (`lib/spending-accounts.ts`, `lib/spending-shape.ts`, `lib/spending-coverage.ts`) and its Over time chart for that category alone. |
 | To sort (`ToSortCard.tsx`) | Counts this month's bookings without a category from the transactions read, lists the newest five at its large size or where they fit, each with its suggested category to accept, and links to `/categories?filter=uncategorized`. |
 | Spending this month (`MonthSpendingCard.tsx`) | Share and Ranking for the current month with the Categories page's stored options. It shares `hooks/use-period-spending.ts` (the period's figures), the donut, `SpendingRanking.tsx` (the ranking with its comparison read) and `NoSpending.tsx` with that page's `SpendingCharts.tsx`. |
 | Net worth forecast (`NetWorthForecastCard.tsx`) | The forecast at the Forecast page's stored horizon for the dashboard's trend accounts and counted buckets. It shares `ForecastChange.tsx`, `ForecastWithHistory.tsx` (the chart with its history read) and `NoForecast.tsx` with that page, and sends no forecast read for accounts the forecast refuses. |
@@ -774,9 +774,11 @@ The last two read the other page's options themselves, so the dashboard does not
 
 ### Categories page
 
-- **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route. The income, Total, spending and Saved or From savings nodes of Flow come from `lib/spending-flow.ts`.
+- **Spending charts:** Share, Ranking, Over time, Map and Flow, and the transactions table, read one period held by the route.
+- **Counted accounts:** every read of spending here, in the category manager and on the dashboard asks for the accounts that `lib/spending-accounts.ts` gives: the owned ones without the savings accounts, or all of them when there is no other kind. The category manager waits for the overview, which decides that.
+- **Flow:** its nodes come from `lib/spending-flow.ts`, which also takes the transfers per account from `GET /api/spending`, so that both sides add up to Total.
 - **Transactions table:** `CategoryCell` shows a row's category, its suggestion and Confirm for an automatic one, and the bulk bar acts on the ticked rows. Undo sends the `source` of each automatic category, so it comes back as automatic. The table waits for the savings goals of its rows (`lib/goal-tagging.ts`), whose controls come from `components/goals/`.
-- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change hue and delete, with this month's figures per category), the automatic categories and the two chart options saved through `lib/view-options.ts`.
+- **Right panel:** `CategoriesPanel` holds the category manager (create, rename, change colour and delete, with this month's figures per category), the automatic categories and the chart option saved through `lib/view-options.ts`.
 - **Sorting runs:** `hooks/use-sorting-run.ts` follows them on this page and on the dashboard, for a user with a bank account of their own. It lives on the page, because the panel can close while a run goes. While one goes, `lib/category-sorting.ts` reads the state again every second. When a run has ended or `ranAt` has changed since the last read, the page reads the transactions, the spending and the forecast again.
 - **Result of a run:** a toast follows only a run that was asked for on this visit of the Categories page. It shows the figures of the last run that ended, which can be another one. If `ranAt` is still the one from before the request, no run was stored, and the toast says that the bookings could not be sorted.
 - **`/categories?filter=uncategorized`:** the route takes the parameter off the URL and starts the transactions table over with that filter in the current month. `hooks/use-arrival.ts` focuses its heading and keeps it in view while the cards above load, until the user acts.
@@ -836,11 +838,21 @@ The state of the last run on a goal lies in the query cache (`lib/goal-match.ts`
 
 The forecast panel's `MonthlyPayments` moves the focus itself when a choice takes a row away. `hooks/use-row-focus.ts` keeps the focus in the transactions table and the To sort card when a write takes a row's control away, until the reads after that write have ended.
 
+`TransactionsCard` keeps a second `useRowFocus` for the controls in `TransactionDialog`. `hooks/use-open-transaction.ts` holds the transaction it shows: the list's entry while the list has it, and after that the last one with the choices saved since. A pending entry stays as it was opened. `hooks/use-escape-by-focus.ts` gives Escape to the dialog or to the toast, whichever has the focus.
+
 ### Colours
 
 `styles/app.css` holds the design tokens and the seven colour schemes. In `src/`, only it and `lib/colour-schemes.ts` name a scheme.
 
-Category colours follow a hue model: three tokens that every scheme shares (`--category-l`, `--category-l-swing` and `--category-c`, one set each for light and dark) and a per-element `--category-hue`. The `bg-category` utility and, for chart series, `categoryColour` in `lib/category-colours.ts` turn them into an `oklch` colour.
+A category has an exact sRGB colour, `#rrggbb`, which the API stores and every scheme shows unchanged. The `bg-category` utility draws it from a per-element `--category-colour`, with a line in `--category-outline`.
+
+| Module | Responsibility |
+| --- | --- |
+| `components/categories/slice-style.ts` | The paint of a slice in the charts, the tint under text and the order in which touching slices paint. |
+| `lib/colour-space.ts` | Converts between hex and the hue, saturation and brightness of the picker. |
+| `lib/colour-draft.ts` | What a form holds while the colour is edited. |
+| `lib/colour-names.ts` | Names a colour for screen readers. |
+| `lib/new-category-colour.ts` | Chooses the colour that a new category starts with. |
 
 ### Lint and tests
 

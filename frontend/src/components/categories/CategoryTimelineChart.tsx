@@ -8,16 +8,16 @@ import type { MonthCoverage } from '@/lib/spending-coverage';
 import { monthText, shortMonthText } from '@/lib/spending-labels';
 import { largestSlice, type Slice, shapeSpending } from '@/lib/spending-shape';
 import { cn } from '@/lib/utils';
-import { seriesKey, sliceConfig, slicePaint, sliceSwatch } from './slice-style';
+import { outlineFits, paintRank, sliceConfig, slicePaint, sliceSwatch } from './slice-style';
 
 // Over time: one stacked column per month, a segment per slice. The categories
 // that form Other in the period form Other in every month. A month without any
 // synced day draws no column and says "Not synced"; a partly synced month draws
-// its column as outlines and says "Partly synced", so a short or empty column
-// never reads as spending little or nothing. Coordinates are whole minor units;
+// its column faint and says "Partly synced", so a short or empty column never
+// reads as spending little or nothing. Coordinates are whole minor units;
 // amounts shown are formatted from the minor units, or masked.
 
-type Series = Pick<Slice, 'key' | 'label' | 'kind' | 'hue'>;
+type Series = Pick<Slice, 'key' | 'label' | 'kind' | 'colour'>;
 
 interface MonthColumn {
   readonly month: string;
@@ -33,7 +33,6 @@ export interface Timeline {
 
 interface TimelineOptions {
   readonly currency: string;
-  readonly includePending: boolean;
   readonly categories: readonly Category[];
   /** The category IDs that form Other in the period's data. */
   readonly grouped: readonly string[];
@@ -48,7 +47,7 @@ export function timelineOf(monthly: MonthlySpending, options: TimelineOptions): 
     const minor = new Map<string, bigint>();
     for (const slice of slices) {
       const joined = slice.categoryId !== null && grouped.has(slice.categoryId);
-      const drawn: Series = joined ? { key: 'other', label: 'Other', kind: 'other', hue: null } : slice;
+      const drawn: Series = joined ? { key: 'other', label: 'Other', kind: 'other', colour: null } : slice;
       minor.set(drawn.key, (minor.get(drawn.key) ?? 0n) + slice.minor);
       const known = series.get(drawn.key) ?? { ...pick(drawn), sum: 0n };
       known.sum += slice.minor;
@@ -56,14 +55,14 @@ export function timelineOf(monthly: MonthlySpending, options: TimelineOptions): 
     }
     return { month, minor, totalMinor: slices.reduce((sum, slice) => sum + slice.minor, 0n) };
   });
-  // Largest first, then Other and Pending, as in the period's views.
-  const rank = (entry: Series) => (entry.kind === 'pending' ? 2 : entry.kind === 'other' ? 1 : 0);
+  // Largest first, then Other, as in the period's views.
+  const rank = (entry: Series) => (entry.kind === 'other' ? 1 : 0);
   const ordered = [...series.values()].sort((a, b) => rank(a) - rank(b) || (a.sum > b.sum ? -1 : a.sum < b.sum ? 1 : 0));
   return { series: ordered.map(pick), columns };
 }
 
-function pick({ key, label, kind, hue }: Series): Series {
-  return { key, label, kind, hue };
+function pick({ key, label, kind, colour }: Series): Series {
+  return { key, label, kind, colour };
 }
 
 interface CategoryTimelineChartProps {
@@ -77,10 +76,15 @@ interface CategoryTimelineChartProps {
   readonly category?: string;
 }
 
-type ColumnDatum = { readonly month: string; readonly totalMinor: string; readonly synced: MonthCoverage } & Record<
-  string,
-  number | string
->;
+interface ColumnDatum {
+  readonly month: string;
+  readonly totalMinor: string;
+  readonly synced: MonthCoverage;
+  /** What the column draws of each series, in the order of the series. */
+  readonly parts: readonly number[];
+  /** The sum of `parts`: the column's height. */
+  readonly drawn: number;
+}
 
 /** The text under a month's name for its coverage; `null` for a covered month. */
 const syncNote: Readonly<Record<MonthCoverage, string | null>> = { covered: null, partial: 'Partly synced', none: 'Not synced' };
@@ -90,15 +94,17 @@ export function CategoryTimelineChart({ timeline, currency, synced, heightClassN
   const shown = useShownAmount();
   const { series, columns } = timeline;
   const syncedOf = (month: string): MonthCoverage => synced.get(month) ?? 'covered';
-  const data: ColumnDatum[] = columns.map(({ month, minor, totalMinor }) => ({
-    month,
-    totalMinor: totalMinor.toString(),
-    synced: syncedOf(month),
+  const data: ColumnDatum[] = columns.map(({ month, minor, totalMinor }) => {
     // A month without any synced day draws no column.
-    ...Object.fromEntries(
-      series.map((entry, index) => [seriesKey(index), syncedOf(month) === 'none' ? 0 : Number(minor.get(entry.key) ?? 0n)]),
-    ),
-  }));
+    const parts = series.map((entry) => (syncedOf(month) === 'none' ? 0 : Number(minor.get(entry.key) ?? 0n)));
+    return {
+      month,
+      totalMinor: totalMinor.toString(),
+      synced: syncedOf(month),
+      parts,
+      drawn: parts.reduce((sum, part) => sum + part, 0),
+    };
+  });
   const partly = columns.filter(({ month }) => syncedOf(month) === 'partial').map(({ month }) => monthName(month, locale));
   // Only drawn months count: a month without any synced day draws nothing.
   const drawn = columns.filter(({ month }) => syncedOf(month) !== 'none');
@@ -152,19 +158,12 @@ export function CategoryTimelineChart({ timeline, currency, synced, heightClassN
               }}
             />
             <YAxis hide />
-            {series.map((entry, index) => {
-              const paint = slicePaint(entry, index);
-              return (
-                <Bar
-                  key={entry.key}
-                  dataKey={seriesKey(index)}
-                  stackId="spending"
-                  isAnimationActive={false}
-                  activeBar={false}
-                  shape={(props: BarShapeProps) => <Segment {...props} paint={paint} />}
-                />
-              );
-            })}
+            <Bar
+              dataKey="drawn"
+              isAnimationActive={false}
+              activeBar={false}
+              shape={(props: BarShapeProps) => <Column {...props} series={series} />}
+            />
             <ChartTooltip
               cursor={false}
               isAnimationActive={false}
@@ -204,32 +203,47 @@ function monthName(month: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
 }
 
-interface SegmentProps extends BarShapeProps {
-  readonly paint: ReturnType<typeof slicePaint>;
+interface ColumnProps extends BarShapeProps {
+  readonly series: readonly Series[];
 }
 
 /**
- * One slice's segment of a month's column, marked for tests with its month and, in a partly synced month,
- * `data-partial`: there it is an outline in the slice's colour over a faint fill. A month without any synced
- * day draws nothing.
+ * A month's column: a segment per slice, the first series at the bottom, painted in the order of `paintRank`. Each segment
+ * is marked for tests with its month and, in a partly synced month, `data-partial`: there its fill is faint.
  */
-function Segment({ x, y, width, height, payload, paint }: SegmentProps) {
-  const { month, synced } = payload as ColumnDatum;
-  if (synced === 'none' || !(height > 0)) return <g />;
+function Column({ x, y, width, height, payload, series }: ColumnProps) {
+  const { month, synced, parts, drawn } = payload as ColumnDatum;
+  if (!(height > 0)) return <g />;
   const partial = synced === 'partial';
+  let bottom = y + height;
+  const segments = series.flatMap((entry, index) => {
+    const thickness = ((parts[index] ?? 0) / drawn) * height;
+    if (!(thickness > 0)) return [];
+    bottom -= thickness;
+    return [{ entry, index, top: bottom, thickness, rank: paintRank(entry.kind, thickness) }];
+  });
   return (
-    <g data-segment="" data-month={month} data-partial={partial ? '' : undefined}>
-      <Rectangle
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        fill={paint.fill}
-        fillOpacity={partial && paint.fill !== 'transparent' ? 0.15 : paint.fillOpacity}
-        stroke={partial ? (paint.stroke ?? paint.fill) : (paint.stroke ?? 'var(--card)')}
-        strokeWidth={partial ? 1.5 : (paint.strokeWidth ?? 1)}
-        strokeDasharray={paint.strokeDasharray}
-      />
+    <g>
+      {segments
+        .sort((a, b) => a.rank - b.rank)
+        .map(({ entry, index, top, thickness }) => {
+          const paint = slicePaint(entry, index);
+          return (
+            <g key={entry.key} data-segment="" data-month={month} data-partial={partial ? '' : undefined}>
+              <Rectangle
+                x={x}
+                y={top}
+                width={width}
+                height={thickness}
+                fill={paint.fill}
+                fillOpacity={partial ? 0.3 : paint.fillOpacity}
+                stroke={outlineFits(thickness) ? (paint.stroke ?? (partial ? paint.fill : 'var(--card)')) : 'none'}
+                strokeWidth={paint.strokeWidth ?? (partial ? 1.5 : 1)}
+                strokeDasharray={paint.strokeDasharray}
+              />
+            </g>
+          );
+        })}
     </g>
   );
 }
@@ -239,7 +253,7 @@ function SeriesDot({ series }: { readonly series: Series }) {
     <span
       aria-hidden="true"
       className={cn('size-2 shrink-0 rounded-full', sliceSwatch(series))}
-      style={{ '--category-hue': series.hue ?? undefined } as CSSProperties}
+      style={{ '--category-colour': series.colour ?? undefined } as CSSProperties}
     />
   );
 }

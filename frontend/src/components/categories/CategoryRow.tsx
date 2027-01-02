@@ -1,5 +1,6 @@
 import { CircleDashedIcon, EllipsisIcon, LockIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { type CSSProperties, type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { RowMenuAction } from '@/components/settings/banks/RowMenuAction';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -11,14 +12,15 @@ import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import type { Category } from '@/lib/category-reads';
 import { useUpdateCategory } from '@/lib/category-writes';
+import { draftColour, draftOf, draftRefused } from '@/lib/colour-draft';
 import { nameReasons } from './CategoryCreateForm';
-import { HuePicker } from './HuePicker';
+import { ColourPicker } from './ColourPicker';
 
 // One own category in the manager: its colour dot,
 // name and this month's figures with a menu of Rename, Change colour and
-// Delete, or, while edited, an inline form with name, hue, Save and Cancel.
+// Delete, or, while edited, an inline form with name, colour, Save and Cancel.
 
-/** What the edit form starts on: the name field (Rename) or the hue scale (Change colour). */
+/** What the edit form starts on: the name field (Rename) or the colour wheel (Change colour). */
 export type EditStart = 'name' | 'colour';
 
 type MenuChoice = EditStart | 'delete';
@@ -29,8 +31,8 @@ interface CategoryRowProps {
   readonly figures: string | undefined;
   /** The form's start while the row is edited; `null` shows the row. */
   readonly editing: EditStart | null;
-  /** The hues the other own categories use. */
-  readonly used: ReadonlySet<number>;
+  /** The colours the other own categories use. */
+  readonly used: ReadonlySet<string>;
   /** The row's menu button takes the focus once (after its form closed). */
   readonly refocus: boolean;
   readonly onEdit: (start: EditStart) => void;
@@ -57,11 +59,13 @@ export function CategoryRow(props: CategoryRowProps) {
           <span
             aria-hidden="true"
             className="size-2.5 rounded-full bg-category"
-            style={{ '--category-hue': category.hue } as CSSProperties}
+            style={{ '--category-colour': category.colour } as CSSProperties}
           />
         </ItemMedia>
         <ItemContent>
-          <ItemTitle>{category.name}</ItemTitle>
+          <ItemTitle>
+            <FullText>{category.name}</FullText>
+          </ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
               <span className="block leading-4 tabular-nums">{figures}</span>
@@ -121,7 +125,10 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
   const colourId = useId();
   const errorId = useId();
   const [name, setName] = useState(category.name);
-  const [hue, setHue] = useState(category.hue);
+  // Reset returns to this one, also when the category is read again meanwhile.
+  const [startColour] = useState(category.colour);
+  const [draft, setDraft] = useState(() => draftOf(startColour));
+  const hexField = useRef<HTMLInputElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const message = refusal === null ? null : messageFor(refusal);
   const nameRefused = refusal !== null && nameReasons.has(refusal);
@@ -139,9 +146,15 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
       setRefusal('categoryNameInvalid');
       return;
     }
+    if (draftRefused(draft)) {
+      setRefusal(null);
+      hexField.current?.focus();
+      return;
+    }
+    const colour = draftColour(draft);
     const change = {
       ...(trimmed === category.name ? {} : { name: trimmed }),
-      ...(hue === category.hue ? {} : { hue }),
+      ...(colour === category.colour ? {} : { colour }),
     };
     if (Object.keys(change).length === 0) return onEditDone();
     setRefusal(null);
@@ -167,7 +180,15 @@ function CategoryEditForm({ category, used, start, onEditDone }: CategoryRowProp
         </Field>
         <Field>
           <FieldTitle id={colourId}>Colour</FieldTitle>
-          <HuePicker aria-labelledby={colourId} value={hue} onValueChange={setHue} used={used} focusOnMount={start === 'colour'} />
+          <ColourPicker
+            aria-labelledby={colourId}
+            value={draft}
+            onValueChange={setDraft}
+            resetColour={startColour}
+            used={used}
+            focusOnMount={start === 'colour'}
+            hexFieldRef={hexField}
+          />
         </Field>
         {message !== null && !nameRefused ? <FieldError>{message}</FieldError> : null}
         <div className="flex justify-end gap-2">
@@ -197,7 +218,9 @@ export function BuiltInRow({ name, mark, figures }: BuiltInRowProps) {
       <li>
         <ItemMedia>{mark}</ItemMedia>
         <ItemContent>
-          <ItemTitle>{name}</ItemTitle>
+          <ItemTitle>
+            <FullText>{name}</FullText>
+          </ItemTitle>
           {figures === undefined ? null : (
             <ItemDescription>
               <span className="block leading-4 tabular-nums">{figures}</span>

@@ -54,7 +54,7 @@ async function dashboardSettled(page: Page) {
 
 /**
  * Runs in the page: the parts of `cards` that reach past their card's sides (a chart: into its padding) or hide a part
- * of their own text. A long payee ends in an ellipsis on every page, so the rows of entries may; a holding's name may not.
+ * of their own text. A long payee ends in an ellipsis with its full name in a tooltip on every page, so such a text may; a holding's name may not.
  */
 function cutOff(cards: Element[]): string[] {
   return cards.flatMap((card) => {
@@ -64,7 +64,7 @@ function cutOff(cards: Element[]): string[] {
       .filter((element) => {
         const box = element.getBoundingClientRect();
         if (box.width <= 1) return false;
-        const payee = element.matches('[data-slot="item-title"]') && card.getAttribute('data-card-id') !== 'depot-1';
+        const payee = element.matches('[data-slot="full-text"]') && card.getAttribute('data-card-id') !== 'depot-1';
         const hides = !payee && getComputedStyle(element).overflowX !== 'visible' && element.scrollWidth > element.clientWidth;
         const inset = element.matches('[role="img"]') ? 20 : 0;
         return hides || box.left < left + inset - 1 || box.right > right - inset + 1;

@@ -169,6 +169,13 @@
       "when": 1798034877386,
       "tag": "0023_fancy_shiver_man",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798853124937,
+      "tag": "0024_category-colour",
+      "breakpoints": true
     }
   ]
 }

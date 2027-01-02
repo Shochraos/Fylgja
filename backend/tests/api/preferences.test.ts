@@ -36,28 +36,26 @@ const dashboardDefaults = {
   trendAccounts: null,
   showProjection: true,
   showPreviousMonth: false,
-  shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
   layout: null,
 };
 
-const categoriesDefaults = { panelOpen: true, groupSmallShares: true, includePending: false, layout: null };
+const categoriesDefaults = { panelOpen: true, groupSmallShares: true, layout: null };
 
 const dashboard = {
   panelOpen: false,
   trendAccounts: null,
   showProjection: false,
   showPreviousMonth: true,
-  shadeWeekends: false,
   countInvestments: true,
   subtractCreditCards: false,
   history: '24m',
   layout: null,
 };
 
-const categories = { panelOpen: false, groupSmallShares: false, includePending: true, layout: null };
+const categories = { panelOpen: false, groupSmallShares: false, layout: null };
 
 const forecastDefaults = { panelOpen: true, horizon: 12, calendarEntries: 'recurring', layout: null };
 
@@ -207,7 +205,7 @@ async function accountIn(server: ApiServer, reader: Reader, key: string, currenc
 }
 
 async function categoryOf(server: ApiServer, reader: Reader, name: string): Promise<string> {
-  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, hue: 10 });
+  const response = await call(server, 'POST', '/api/categories', reader.cookie, { name, colour: '#dc7f8f' });
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
 }
@@ -387,11 +385,11 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     expect(
       await server.sql`
         select page, jsonb_typeof(options) as kind, options->>'history' as history, options->>'panelOpen' as panel,
-          options->>'includePending' as pending, updated_at
+          options->>'groupSmallShares' as grouped, updated_at
         from user_view_options where user_id = ${alice.userId} order by page`,
     ).toEqual([
-      { page: 'categories', kind: 'object', history: null, panel: 'false', pending: 'true', updated_at: later },
-      { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', pending: null, updated_at: apiServerStart },
+      { page: 'categories', kind: 'object', history: null, panel: 'false', grouped: 'false', updated_at: later },
+      { page: 'dashboard', kind: 'object', history: '24m', panel: 'false', grouped: null, updated_at: apiServerStart },
     ]);
     expect(await readOptions(server, 'dashboard', alice)).toEqual(dashboard);
     for (const horizon of [1, 36, 24]) await putOptions(server, 'forecast', alice, { ...forecast, horizon });
@@ -407,12 +405,14 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     const ids = Array.from({ length: 21 }, (_, index) => `00000000-0000-4000-8000-${index.toString().padStart(12, '0')}`);
     const refused: [string, unknown][] = [
       ['categories', { ...categories, colour: 'red' }],
+      ['categories', { ...categories, includePending: true }],
       ['categories', { ...categories, panelOpen: 'yes' }],
       ['categories', { panelOpen: true, groupSmallShares: true }],
       ['categories', dashboard],
       ...Object.keys(categories).map((key): [string, unknown] => ['categories', without(categories, key)]),
       ['dashboard', { ...dashboard, layout: 'wide' }],
-      ['dashboard', { ...dashboard, shadeWeekends: 'yes' }],
+      ['dashboard', { ...dashboard, showProjection: 'yes' }],
+      ['dashboard', { ...dashboard, shadeWeekends: true }],
       ['dashboard', { ...dashboard, compareLastMonth: true }],
       ['dashboard', { ...dashboard, sections: { recentTransactions: true, comingUp: true } }],
       ['dashboard', { ...dashboard, layout: dashboardLayout, sections: { recentTransactions: true, comingUp: true } }],
@@ -593,21 +593,25 @@ describe.skipIf(!databaseAvailable)('preferences', () => {
     await read('dashboard', { trendAccounts: [own.toUpperCase(), own] }, { ...dashboardDefaults, trendAccounts: [own] });
     // Fylgja 1.0 saved the comparison as `compareLastMonth`, on by default; the renamed option ignores it.
     await read('dashboard', { ...without(dashboardDefaults, 'showPreviousMonth'), compareLastMonth: true }, dashboardDefaults);
+    // Versions up to 1.2.1 saved whether the chart shades weekends. What is read saves again without it.
+    await read('dashboard', { ...dashboard, shadeWeekends: false }, dashboard);
+    await putOptions(server, 'dashboard', alice, dashboard);
     await read(
       'categories',
       { panelOpen: true, groupSmallShares: false, showPending: true },
       {
         panelOpen: true,
         groupSmallShares: false,
-        includePending: false,
         layout: null,
       },
     );
+    // Fylgja up to 1.2.1 stored `includePending`; the reader ignores it, and what it answers can be saved again.
     await read(
       'categories',
-      { panelOpen: false, includePending: true },
-      { panelOpen: false, groupSmallShares: true, includePending: true, layout: null },
+      { panelOpen: false, groupSmallShares: false, includePending: true, layout: null },
+      { panelOpen: false, groupSmallShares: false, layout: null },
     );
+    await putOptions(server, 'categories', alice, await readOptions(server, 'categories', alice));
     await read('forecast', { panelOpen: false, horizon: 37, months: 3 }, { ...forecastDefaults, panelOpen: false });
     // An object stored before the calendar had its switch.
     await read('forecast', { panelOpen: false, horizon: 36, layout: null }, { ...forecastDefaults, panelOpen: false, horizon: 36 });

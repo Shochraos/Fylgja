@@ -480,7 +480,7 @@ test.describe('the runs', () => {
 
     test('a change that is taken back while its save waits counts too, and another option does not', async ({ page }) => {
       const { saves, release, states, upcoming } = await openDashboard(page);
-      await page.getByRole('switch', { name: 'Shade weekends' }).click();
+      await page.getByRole('switch', { name: 'Compare with last month' }).click();
       await expect.poll(() => saves.answered).toBe(1);
       await expectQuiet(page, states, upcoming);
       expect(states.length).toBe(1);

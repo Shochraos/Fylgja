@@ -1,10 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { InferResponseType } from 'hono/client';
 import { type Api, api } from './api';
 import { apiError } from './api-errors';
 
 // The API reads behind the dashboard's cards. Each read has its own query-key
 // root, so a finished bank run can refresh all of them (`use-refresh-after-runs.ts`).
+// A read that a page option is part of keeps its previous answer as placeholder
+// data while it reads for the changed option, so its card keeps its figures.
 
 export type Overview = InferResponseType<Api['api']['overview']['$get'], 200>;
 export type CashBalance = InferResponseType<Api['api']['cash-balance']['$get'], 200>;
@@ -60,10 +62,21 @@ function bucketQuery({ investments, liabilities }: CountedBuckets) {
 /** The months `GET /api/net-worth/history` reaches back; `all` in the options means 36. */
 export type HistoryMonths = 6 | 12 | 24 | 36;
 
+/**
+ * Keeps the previous answer while the same `month` is read for other accounts; another month's figures would stand
+ * under the wrong name. Each month needs its own function: while TanStack Query gets the same one, it hands out the
+ * placeholder it has without asking again, which would carry the answer into the next month.
+ */
+function keepForMonth(month: string) {
+  return <T>(previous: T | undefined, query: { readonly queryKey: readonly unknown[] } | undefined): T | undefined =>
+    query?.queryKey.includes(month) ? previous : undefined;
+}
+
 /** Bank groups, manual groups, shared items and the net worth. */
 export function useOverview(options: CountedBuckets) {
   return useQuery({
     queryKey: [...overviewQueryKey, options.investments, options.liabilities],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const response = await api.api.overview.$get({ query: bucketQuery(options) });
       if (response.status !== 200) throw await apiError(response);
@@ -76,6 +89,7 @@ export function useOverview(options: CountedBuckets) {
 export function useCashBalance(month: string, accounts: readonly string[] | null) {
   return useQuery({
     queryKey: [...cashBalanceQueryKey, month, accounts],
+    placeholderData: keepForMonth(month),
     queryFn: async () => {
       const response = await api.api['cash-balance'].$get({
         query: accounts === null ? { month } : { month, accounts: accounts.join(',') },
@@ -86,10 +100,15 @@ export function useCashBalance(month: string, accounts: readonly string[] | null
   });
 }
 
-/** The net worth at each of the last `months` month ends and today. */
-export function useNetWorthHistory(months: HistoryMonths, options: CountedBuckets) {
+/**
+ * The net worth at each of the last `months` month ends and today; `enabled` `false` holds the read back, and then no
+ * previous answer stands in for it.
+ */
+export function useNetWorthHistory(months: HistoryMonths, options: CountedBuckets, enabled = true) {
   return useQuery({
     queryKey: [...netWorthHistoryQueryKey, months, options.investments, options.liabilities],
+    enabled,
+    ...(enabled ? { placeholderData: keepPreviousData } : {}),
     queryFn: async () => {
       const response = await api.api['net-worth'].history.$get({ query: { months: String(months), ...bucketQuery(options) } });
       if (response.status !== 200) throw await apiError(response);
@@ -141,31 +160,41 @@ export function useCategories(enabled = true) {
   });
 }
 
-/** The booked or projected cash and the entries of each day of `month` (`YYYY-MM`) for the cash accounts `accounts`; `enabled` `false` holds the read back. */
-export function useForecastDays(month: string, accounts: readonly string[], enabled: boolean) {
+/**
+ * The booked or projected cash and the entries of each day of `month` (`YYYY-MM`) for the cash accounts `accounts`.
+ * `null` sends no read and answers `null` at once, so neither it nor the next choice of accounts shows the answer
+ * from before.
+ */
+export function useForecastDays(month: string, accounts: readonly string[] | null) {
   return useQuery({
     queryKey: [...forecastQueryKey, 'days', month, accounts],
     queryFn: async () => {
+      if (accounts === null) return null;
       const response = await api.api.forecast.days.$get({ query: { month, accounts: accounts.join(',') } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },
-    enabled,
+    enabled: accounts !== null,
+    initialData: accounts === null ? null : undefined,
+    placeholderData: keepForMonth(month),
   });
 }
 
 /**
- * The next `limit` entries from tomorrow on and the next income for the cash accounts `accounts`; `enabled` `false` holds
- * the read back. The next income does not depend on `limit`.
+ * The next `limit` entries from tomorrow on and the next income for the cash accounts `accounts`; `null` sends no read
+ * and answers `null` at once, as in `useForecastDays`. The next income does not depend on `limit`.
  */
-export function useForecastUpcoming(accounts: readonly string[], enabled: boolean, limit: number) {
+export function useForecastUpcoming(accounts: readonly string[] | null, limit: number) {
   return useQuery({
     queryKey: [...forecastQueryKey, 'upcoming', accounts, limit],
     queryFn: async () => {
+      if (accounts === null) return null;
       const response = await api.api.forecast.upcoming.$get({ query: { accounts: accounts.join(','), limit: String(limit) } });
       if (response.status !== 200) throw await apiError(response);
       return await response.json();
     },
-    enabled,
+    enabled: accounts !== null,
+    initialData: accounts === null ? null : undefined,
+    placeholderData: keepPreviousData,
   });
 }

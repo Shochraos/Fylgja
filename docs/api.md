@@ -252,17 +252,16 @@ Every page has `panelOpen` (`true` by default) and `layout` (`null` by default, 
 
 | Page | Field | Values | Default |
 | --- | --- | --- | --- |
-| `dashboard` | `showProjection`, `shadeWeekends`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
+| `dashboard` | `showProjection`, `countInvestments`, `subtractCreditCards` | `true`, `false` | `true` |
 | `dashboard` | `showPreviousMonth` | `true`, `false` | `false` |
 | `dashboard` | `history` | `6m`, `12m`, `24m` or `all`, which means 36 months | `12m` |
 | `dashboard` | `trendAccounts` | `null` for the owned checking accounts, as in `GET /api/cash-balance`, or 1 to 20 IDs of accounts you can see, all in one currency | `null` |
 | `categories` | `groupSmallShares` | `true`, `false` | `true` |
-| `categories` | `includePending` | `true`, `false` | `false` |
 | `forecast` | `horizon` | The months the forecast lists after the current one, a whole number from 1 to 36 | `12` |
 | `forecast` | `calendarEntries` | The booked entries the calendar shows: `recurring` or `all` | `recurring` |
 
 - `trendAccounts` are saved lowercased and once each. A read leaves out accounts you can no longer see, and answers `null` when none is left. A write that changes them starts a run of the [cash forecast](#when-the-model-runs) while the model is enabled.
-- A `compareLastMonth` that Fylgja 1.0 saved is ignored.
+- A `compareLastMonth` that Fylgja 1.0 saved is ignored, and so are an `includePending` and a `shadeWeekends` that a version up to 1.2.1 saved.
 
 #### Card layout
 
@@ -581,12 +580,14 @@ Lists the booked and pending entries of the accounts you own or co-own, one page
   | `page` | 1 to 10000, default 1. A page past the end answers an empty `transactions`. |
 
 - **Answer:** `{ "transactions": [...], "uncategorized", "counts": { "all", "uncategorized", "automatic", "pending" } }`.
-  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+  - A booked entry is `{ "kind": "booked", "account": { "id", "displayName" }, "id", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference", "categoryId", "categorySource", "suggestedCategoryId", "goal" }`.
+    - `counterparty` is the name of the other party, or `null` when it is unknown. Bookings read before the app stored names have none.
+    - `bankReference` is the reference the bank gave the booking, or `null`.
     - `categoryId` is your own category or `null`.
     - `categorySource` says who set it: `user`, or `payee` or `model` for an [automatic category](#automatic-categories). It is `null` without a category.
     - `suggestedCategoryId` is the category the app suggests, or `null`. It is always `null` while the booking has a category.
     - `goal` is the savings goal it is tagged to as `{ "id", "source" }`, or `null`. `source` is `user`, or `model` or `rule` for an [automatic tag](#automatic-goal-tags).
-  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description" }`. One of its two dates can be `null`, but not both.
+  - A pending entry is `{ "kind": "pending", "account", "position", "bookingDate", "valueDate", "amountMinor", "currency", "description", "counterparty", "bankReference" }`. One of its two dates can be `null`, but not both. `counterparty` is always `null`, because the app stores none for a pending entry.
   - `counts` counts the entries of the period, accounts and search for each filter, whatever `filter`, `sort`, `page` and `limit` are. `all` includes pending entries.
   - `uncategorized` counts the booked bookings of every account you own or co-own from the current month in Europe/Berlin that have no category, whatever the other parameters are.
 - **Rules:**
@@ -614,20 +615,20 @@ Categories belong to you alone: co-owners of an account sort its bookings separa
 
 #### `GET /api/categories`
 
-- **Answer:** `{ "categories": [{ "id", "name", "hue", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name.
+- **Answer:** `{ "categories": [{ "id", "name", "colour", "builtIn" }] }`: the built-in Transfer (`"builtIn": "transfer"`) first, then your own by name.
 
 #### `POST /api/categories`
 
-- **Request:** `{ "name", "hue" }`.
+- **Request:** `{ "name", "colour" }`.
   - `name` follows the rules of a display name and must differ from your other category names regardless of case. It cannot be `Transfer` or `Uncategorized`.
-  - `hue` is a whole number from 0 to 359, the hue of the category's colour. The theme picks its lightness and chroma.
+  - `colour` is the category's sRGB colour as `#rrggbb`, in upper or lower case. It is stored and answered in lower case.
 - **Answer:** `201` with `{ "id" }`.
 - **Rules:** you hold at most 100 categories of your own.
 - **Refusals:** `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`, `categoryLimitReached`.
 
 #### `PATCH /api/categories/:id`
 
-- **Request:** `{ "name"?, "hue"? }`, at least one of the two.
+- **Request:** `{ "name"?, "colour"? }`, at least one of the two.
 - **Answer:** `204`.
 - **Refusals:** `notFound`, `categoryNameInvalid`, `categoryNameTaken`, `colourInvalid`; `categoryBuiltIn` for Transfer, which cannot be changed.
 
@@ -694,7 +695,7 @@ Sorts all your bookings without a category, also those of past months.
 
 #### `GET /api/spending`
 
-What your own accounts spent per category in a period, placed by booking date.
+What your own accounts spent per category in a period, from booked entries only, placed by booking date.
 
 - **Request:**
 
@@ -702,26 +703,24 @@ What your own accounts spent per category in a period, placed by booking date.
   | --- | --- |
   | `from`, `to` | Both required and both included, at most 366 days. |
   | `accounts` | Accounts you own. Without it the totals cover every account you own. |
-  | `pending` | `false` (default) or `true`, which adds pending entries. |
 
-- **Answer:** `{ "totals": [{ "currency", "categoryId", "pending", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "pending", "incomeMinor", "count" }] }`.
+- **Answer:** `{ "totals": [{ "currency", "categoryId", "spentMinor", "count" }], "uncategorizedIncome": [{ "currency", "incomeMinor", "count" }], "transfers": [{ "accountId", "currency", "netMinor" }] }`.
   - `spentMinor` is the net outflow of a category, so a refund reduces it.
   - `"categoryId": null` is Uncategorized and counts only outgoing bookings.
-  - `count` is the number of bookings, and with `pending=true` of pending entries, summed into the total; for Uncategorized only the outgoing ones.
-  - `uncategorizedIncome` holds what Uncategorized leaves out: per currency and `pending`, the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency with booked before pending, and it is always present, `[]` when nothing came in.
+  - `count` is the number of bookings summed into the total; for Uncategorized only the outgoing ones.
+  - `uncategorizedIncome` holds what Uncategorized leaves out: per currency the sum of incoming uncategorised bookings as a positive `incomeMinor`, and as `count` the number of those bookings with an amount above zero. It is sorted by currency, and it is always present, `[]` when nothing came in.
+  - `transfers` holds, per account you own and currency, the sum of its bookings in Transfer: a positive `netMinor` when more came in than went out. It covers every account you own, also when `accounts` narrows the rest. A sum of zero is left out. It is sorted by currency, then account ID, and it is always present, `[]` without transfers.
 - **Rules:**
-  - Transfer is left out everywhere, and so is a sum of zero. Categorised inflows stay in their category's net.
+  - Transfer is left out of `totals` and `uncategorizedIncome`, and so is a sum of zero. Categorised inflows stay in their category's net.
   - Totals are per currency and never converted.
-  - With `pending=true`, outgoing pending entries are added as Uncategorized totals with `"pending": true`, and incoming ones to `uncategorizedIncome` with `"pending": true`.
-  - A pending entry counts on today in Europe/Berlin, whatever its booking or value date, so only a period or month that holds today includes pending entries. Those of a [detached account](#joint-accounts-and-their-bank-login) are left out.
 - **Refusals:** `notFound` for an account ID you do not own.
 
 #### `GET /api/spending/monthly`
 
 The same totals for each month of a range.
 
-- **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` and `pending` as for `GET /api/spending`.
-- **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome`.
+- **Request:** `from` and `to` as `YYYY-MM` (at most 36 months), and `accounts` as for `GET /api/spending`.
+- **Answer:** `{ "months": [{ "month", "totals" }] }` with every month of the range in order, an empty one with `"totals": []`. It has no `uncategorizedIncome` and no `transfers`.
 - **Refusals:** `notFound` for an account ID you do not own.
 
 ### Manual banks and accounts
@@ -1592,8 +1591,8 @@ A failure answers `{ "error": "<reason>" }` with one of these fixed reasons. The
 | `kindInvalid` | For a bank account the kind is not `checking`, `savings` or `creditCard`; for a manual account not `checking`, `savings`, `securities`, `creditCard` or `cash`. |
 | `categoryNameInvalid` | The category name is empty, longer than 100 characters or holds control characters. |
 | `categoryNameTaken` | You already have a category with this name, regardless of case, or the name is `Transfer` or `Uncategorized`. |
-| `colourInvalid` | The hue is not a whole number from 0 to 359. |
-| `categoryBuiltIn` | The built-in Transfer category cannot be renamed, given another hue or deleted. |
+| `colourInvalid` | The colour is not written as `#rrggbb`. |
+| `categoryBuiltIn` | The built-in Transfer category cannot be renamed, given another colour or deleted. |
 | `categoryLimitReached` | You already have 100 categories of your own. |
 | `nameInvalid` | The manual bank name, the planned event name or the goal name is empty, longer than 100 characters or holds control characters. |
 | `currencyInvalid` | The currency is not a code of three capital letters, or the new account of a goal has another currency than the goal. |

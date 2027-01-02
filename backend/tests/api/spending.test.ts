@@ -26,16 +26,20 @@ interface PendingEntry {
 interface Total {
   readonly currency: string;
   readonly categoryId: string | null;
-  readonly pending: boolean;
   readonly spentMinor: string;
   readonly count: number;
 }
 
 interface Income {
   readonly currency: string;
-  readonly pending: boolean;
   readonly incomeMinor: string;
   readonly count: number;
+}
+
+interface Transfer {
+  readonly accountId: string;
+  readonly currency: string;
+  readonly netMinor: string;
 }
 
 interface Seeded {
@@ -59,7 +63,7 @@ async function seedPending(sql: SQL, accountId: string, entries: readonly Pendin
 }
 
 async function created(server: ApiServer, userId: string, name: string): Promise<string> {
-  const result = await server.app.categories.create(userId, { name, hue: 225 });
+  const result = await server.app.categories.create(userId, { name, colour: '#1a99bf' });
   if (typeof result === 'string') throw new Error(result);
   return result.id;
 }
@@ -107,10 +111,8 @@ async function seedSpending(server: ApiServer): Promise<Seeded> {
   const salary = await created(server, alice.userId, 'Salary');
   const rent = await created(server, alice.userId, 'Rent');
   const big = await created(server, alice.userId, 'Big');
-  const transfer = (await app.categories.list(alice.userId)).find((category) => category.builtIn === 'transfer');
-  if (transfer === undefined) throw new Error('no Transfer');
   await assigned(server, alice.userId, [booked[1], booked[2], others[0]], food);
-  await assigned(server, alice.userId, [booked[3]], transfer.id);
+  await assigned(server, alice.userId, [booked[3]], await transferIdOf(server, alice.userId));
   await assigned(server, alice.userId, [booked[5]], salary);
   await assigned(server, alice.userId, [booked[8], booked[9]], rent);
   await assigned(server, alice.userId, [others[2], others[3]], big);
@@ -131,12 +133,24 @@ async function seedSpending(server: ApiServer): Promise<Seeded> {
   return { alice, bob, main, second, viewed, food, salary, big, rent };
 }
 
-function eur(categoryId: string | null, spentMinor: string, count: number, pending = false): Total {
-  return { currency: 'EUR', categoryId, pending, spentMinor, count };
+function eur(categoryId: string | null, spentMinor: string, count: number): Total {
+  return { currency: 'EUR', categoryId, spentMinor, count };
 }
 
-function income(currency: string, incomeMinor: string, count: number, pending = false): Income {
-  return { currency, pending, incomeMinor, count };
+function income(currency: string, incomeMinor: string, count: number): Income {
+  return { currency, incomeMinor, count };
+}
+
+/** The answer's transfers: by currency, then by account ID. */
+function byAccount(transfers: readonly Transfer[]): Transfer[] {
+  const key = ({ currency, accountId }: Transfer) => `${currency} ${accountId}`;
+  return [...transfers].sort((left, right) => (key(left) < key(right) ? -1 : 1));
+}
+
+async function transferIdOf(server: ApiServer, userId: string): Promise<string> {
+  const transfer = (await server.app.categories.list(userId)).find((category) => category.builtIn === 'transfer');
+  if (transfer === undefined) throw new Error('no Transfer');
+  return transfer.id;
 }
 
 function byCategory(totals: readonly Total[]): Total[] {
@@ -144,8 +158,8 @@ function byCategory(totals: readonly Total[]): Total[] {
 }
 
 describe.skipIf(!databaseAvailable)('spending', () => {
-  // Today is 4 Dec 2026 in Berlin: every pending entry counts in December, whatever its bank date, including the
-  // -500 pending entry `seedReader` puts on each reader's held account.
+  // Today is 4 Dec 2026 in Berlin, the day the transaction reads list every pending entry on. The accounts hold
+  // pending entries of both directions, and no answer here counts one.
   const shared = sharedServer({ clock: () => apiServerStart });
   let seeding: Promise<Seeded> | undefined;
   const seeded = (): Promise<Seeded> => {
@@ -165,25 +179,18 @@ describe.skipIf(!databaseAvailable)('spending', () => {
 
   test('a period spends the net total of each own category and the outgoing total of Uncategorized per currency, leaves Transfer out and sums above 2^53 exactly', async () => {
     const server = shared();
-    const { alice, food, salary, big } = await seeded();
+    const { alice, main, food, salary, big } = await seeded();
     const path = '/api/spending?from=2026-11-01&to=2026-12-31';
     const text = await expectOk(server, path, alice);
     expect(text).toContain('"spentMinor":"9007199254740993"');
     const booked = [...byCategory([eur(food, '5800', 3), eur(salary, '-2000', 1), eur(big, '9007199254740993', 2)]), eur(null, '500', 2)];
-    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700', count: 1 };
+    const usd = { currency: 'USD', categoryId: null, spentMinor: '700', count: 1 };
     const inflow = [income('EUR', '2500', 1), income('USD', '300', 1)];
-    expect(JSON.parse(text)).toEqual({ totals: [...booked, usd], uncategorizedIncome: inflow });
-    expect(await body(server, `${path}&pending=false`, alice)).toEqual({ totals: [...booked, usd], uncategorizedIncome: inflow });
-    expect(await body(server, `${path}&pending=true`, alice)).toEqual({
-      totals: [...booked, eur(null, '1093', 5, true), usd],
-      uncategorizedIncome: [income('EUR', '2500', 1), income('EUR', '50', 1, true), income('USD', '300', 1)],
-    });
-    expect(await body(server, '/api/spending?from=2026-11-01&to=2026-11-30&pending=true', alice)).toEqual(
-      await body(server, '/api/spending?from=2026-11-01&to=2026-11-30', alice),
-    );
+    const transfers = [{ accountId: main, currency: 'EUR', netMinor: '-3000' }];
+    expect(JSON.parse(text)).toEqual({ totals: [...booked, usd], uncategorizedIncome: inflow, transfers });
   });
 
-  test('monthly answers every month of the range, an empty one with no totals, and adds every outgoing pending entry to the month that holds today', async () => {
+  test('monthly answers every month of the range, an empty one with no totals', async () => {
     const server = shared();
     const { alice, food, salary, big, rent } = await seeded();
     const november = [
@@ -191,7 +198,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
       eur(null, '100', 1),
     ];
     const december = byCategory([eur(food, '2000', 1), eur(rent, '-800', 1)]);
-    const usd = { currency: 'USD', categoryId: null, pending: false, spentMinor: '700', count: 1 };
+    const usd = { currency: 'USD', categoryId: null, spentMinor: '700', count: 1 };
     expect(await body(server, '/api/spending/monthly?from=2026-11&to=2027-02', alice)).toEqual({
       months: [
         { month: '2026-11', totals: [...november, usd] },
@@ -200,35 +207,29 @@ describe.skipIf(!databaseAvailable)('spending', () => {
         { month: '2027-02', totals: [] },
       ],
     });
-    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2027-02&pending=true', alice)).toEqual({
-      months: [
-        { month: '2026-11', totals: [...november, usd] },
-        { month: '2026-12', totals: [...december, eur(null, '400', 1), eur(null, '1093', 5, true)] },
-        { month: '2027-01', totals: [eur(null, '888', 1)] },
-        { month: '2027-02', totals: [] },
-      ],
-    });
     expect(await body(server, '/api/spending/monthly?from=2028-02&to=2028-02', alice)).toEqual({
       months: [{ month: '2028-02', totals: [eur(null, '5', 1)] }],
     });
-    expect(await body(server, '/api/spending?from=2025-03-01&to=2025-03-31&pending=true', alice)).toEqual({
+    expect(await body(server, '/api/spending?from=2025-03-01&to=2025-03-31', alice)).toEqual({
       totals: [],
       uncategorizedIncome: [],
+      transfers: [],
     });
   });
 
   test('an accounts filter reads only those owned accounts', async () => {
     const server = shared();
     const { alice, main, second, food, big, rent } = await seeded();
-    expect(await body(server, `/api/spending/monthly?from=2026-11&to=2026-12&accounts=${second}&pending=true`, alice)).toEqual({
+    expect(await body(server, `/api/spending/monthly?from=2026-11&to=2026-12&accounts=${second}`, alice)).toEqual({
       months: [
         { month: '2026-11', totals: [eur(big, '9007199254740993', 2), eur(null, '100', 1)] },
-        { month: '2026-12', totals: [eur(food, '2000', 1), eur(null, '300', 1, true)] },
+        { month: '2026-12', totals: [eur(food, '2000', 1)] },
       ],
     });
     expect(await body(server, `/api/spending?from=2026-12-01&to=2026-12-31&accounts=${second},${second},${main}`, alice)).toEqual({
       totals: [...byCategory([eur(food, '2000', 1), eur(rent, '-800', 1)]), eur(null, '400', 1)],
       uncategorizedIncome: [income('EUR', '2500', 1), income('USD', '300', 1)],
+      transfers: [],
     });
   });
 
@@ -254,15 +255,12 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     expect(await body(server, path, carol)).toEqual({
       totals: [eur(groceries, '7', 2), eur(null, '5', 1)],
       uncategorizedIncome: [income('EUR', '20', 1)],
+      transfers: [],
     });
-    expect(await body(server, `${path}&pending=true`, carol)).toEqual({
-      totals: [eur(groceries, '7', 2), eur(null, '5', 1), eur(null, '510', 3, true)],
-      uncategorizedIncome: [income('EUR', '20', 1), income('EUR', '9', 1, true)],
-    });
-    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-12&pending=true', carol)).toEqual({
+    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-12', carol)).toEqual({
       months: [
         { month: '2026-11', totals: [eur(groceries, '10', 1), eur(null, '5', 1)] },
-        { month: '2026-12', totals: [eur(groceries, '-3', 1), eur(null, '510', 3, true)] },
+        { month: '2026-12', totals: [eur(groceries, '-3', 1)] },
       ],
     });
   });
@@ -285,9 +283,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     await sql`update bookings set currency = 'CHF' where id = ${booked[6] ?? ''}`;
     const salary = await created(server, dave.userId, 'Salary');
     await assigned(server, dave.userId, [booked[3]], salary);
-    const transfer = (await app.categories.list(dave.userId)).find((category) => category.builtIn === 'transfer');
-    if (transfer === undefined) throw new Error('no Transfer');
-    await assigned(server, dave.userId, [booked[4]], transfer.id);
+    await assigned(server, dave.userId, [booked[4]], await transferIdOf(server, dave.userId));
     await seedPending(sql, account, [
       { position: 1, bookingDate: '2026-12-02', valueDate: null, amountMinor: 40n },
       { position: 2, bookingDate: '2026-12-02', valueDate: null, amountMinor: -6n },
@@ -296,14 +292,68 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     const path = '/api/spending?from=2026-12-01&to=2026-12-31';
     const totals = [...byCategory([eur(salary, '-4000', 1)]), eur(null, '700', 1)];
     const inflow = [income('CHF', '100', 1), income('EUR', '3000', 2)];
-    expect(await body(server, path, dave)).toEqual({ totals, uncategorizedIncome: inflow });
-    expect(await body(server, `${path}&pending=true`, dave)).toEqual({
-      totals: [...totals, eur(null, '506', 2, true)],
-      uncategorizedIncome: [...inflow, income('EUR', '40', 1, true)],
+    expect(await body(server, path, dave)).toEqual({
+      totals,
+      uncategorizedIncome: inflow,
+      transfers: [{ accountId: account, currency: 'EUR', netMinor: '9000' }],
     });
-    expect(await body(server, '/api/spending?from=2026-10-01&to=2026-11-30&pending=true', dave)).toEqual({
+    expect(await body(server, '/api/spending?from=2026-10-01&to=2026-11-30', dave)).toEqual({
       totals: [eur(null, '50', 1)],
       uncategorizedIncome: [],
+      transfers: [],
+    });
+  });
+
+  test('sums the Transfer bookings of each owned account per currency, whatever accounts narrows the totals', async () => {
+    const server = shared();
+    const { app, sql } = server;
+    const erin = await seedReader(app, sql, 'transfer-erin');
+    const frank = await seedReader(app, sql, 'transfer-frank');
+    const giro = await seedAccount(sql, erin, 'transfer-giro');
+    const rainy = await seedAccount(sql, erin, 'transfer-rainy');
+    const even = await seedAccount(sql, erin, 'transfer-even');
+    const viewed = await seedAccount(sql, frank, 'transfer-viewed');
+    await grantViewer(sql, erin.userId, { accountId: viewed });
+    const big = 2n ** 53n;
+    const onGiro = await seedBookings(sql, giro, [
+      { bookingDate: '2026-11-02', amountMinor: big },
+      { bookingDate: '2026-11-03', amountMinor: 1n },
+      { bookingDate: '2026-11-04', amountMinor: -700n },
+      { bookingDate: '2026-11-05', amountMinor: 250n },
+      { bookingDate: '2026-10-31', amountMinor: 40n },
+      { bookingDate: '2026-11-06', amountMinor: -900n },
+    ]);
+    await sql`update bookings set currency = 'USD' where id = ${onGiro[3] ?? ''}`;
+    const onRainy = await seedBookings(sql, rainy, [
+      { bookingDate: '2026-11-02', amountMinor: -big },
+      { bookingDate: '2026-11-30', amountMinor: 600n },
+      { bookingDate: '2026-12-01', amountMinor: -5n },
+    ]);
+    const onEven = await seedBookings(sql, even, [
+      { bookingDate: '2026-11-07', amountMinor: 80n },
+      { bookingDate: '2026-11-08', amountMinor: -80n },
+      // The other side of Giro's 900, still without a category.
+      { bookingDate: '2026-11-06', amountMinor: 900n },
+    ]);
+    const transferId = await transferIdOf(server, erin.userId);
+    await assigned(server, erin.userId, [...onGiro, ...onRainy, ...onEven.slice(0, 2)], transferId);
+    const onViewed = await seedBookings(sql, viewed, [{ bookingDate: '2026-11-09', amountMinor: -333n }]);
+    await assigned(server, frank.userId, onViewed, await transferIdOf(server, frank.userId));
+
+    // An assignment left over from a time when Erin owned the account.
+    await sql`insert into booking_categories (booking_id, user_id, category_id) values (${onViewed[0] ?? ''}, ${erin.userId}, ${transferId})`;
+
+    const transfers = byAccount([
+      { accountId: giro, currency: 'EUR', netMinor: (big + 1n - 700n - 900n).toString() },
+      { accountId: rainy, currency: 'EUR', netMinor: (600n - big).toString() },
+      { accountId: giro, currency: 'USD', netMinor: '250' },
+    ]);
+    const path = '/api/spending?from=2026-11-01&to=2026-11-30';
+    expect(await body(server, path, erin)).toEqual({ totals: [], uncategorizedIncome: [income('EUR', '900', 1)], transfers });
+    expect(await body(server, `${path}&accounts=${giro}`, erin)).toEqual({ totals: [], uncategorizedIncome: [], transfers });
+    expect(await body(server, path, frank)).toMatchObject({ transfers: [{ accountId: viewed, currency: 'EUR', netMinor: '-333' }] });
+    expect(await body(server, '/api/spending/monthly?from=2026-11&to=2026-11', erin)).toEqual({
+      months: [{ month: '2026-11', totals: [] }],
     });
   });
 
@@ -329,7 +379,6 @@ describe.skipIf(!databaseAvailable)('spending', () => {
       'from=2026-01-01&to=2026-01-31&accounts=',
       'from=2026-01-01&to=2026-01-31&accounts=not-a-guid',
       `from=2026-01-01&to=2026-01-31&accounts=${main},`,
-      'from=2026-01-01&to=2026-01-31&pending=yes',
     ])
       await expectFailure(server, `/api/spending?${query}`, alice, 400, 'invalidRequest');
     for (const query of [
@@ -343,7 +392,6 @@ describe.skipIf(!databaseAvailable)('spending', () => {
       'from=2026-1&to=2026-02',
       'from=2026-01-01&to=2026-01-31',
       'from=2026-01&to=2026-02&accounts=',
-      'from=2026-01&to=2026-02&pending=1',
     ])
       await expectFailure(server, `/api/spending/monthly?${query}`, alice, 400, 'invalidRequest');
   });
@@ -353,13 +401,7 @@ describe.skipIf(!databaseAvailable)('spending', () => {
     const { alice, bob, main, viewed } = await seeded();
     for (const id of [bob.held.accountId, viewed, '00000000-0000-4000-8000-000000000000']) {
       await expectFailure(server, `/api/spending?from=2026-11-01&to=2026-11-30&accounts=${id}`, alice, 404, 'notFound');
-      await expectFailure(
-        server,
-        `/api/spending?from=2026-11-01&to=2026-11-30&accounts=${main},${id}&pending=true`,
-        alice,
-        404,
-        'notFound',
-      );
+      await expectFailure(server, `/api/spending?from=2026-11-01&to=2026-11-30&accounts=${main},${id}`, alice, 404, 'notFound');
       await expectFailure(server, `/api/spending/monthly?from=2026-11&to=2026-12&accounts=${main},${id}`, alice, 404, 'notFound');
     }
   });

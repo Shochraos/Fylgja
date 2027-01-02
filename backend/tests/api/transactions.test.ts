@@ -55,7 +55,7 @@ async function seedPending(sql: SQL, accountId: string, entries: readonly Pendin
 }
 
 async function created(server: ApiServer, userId: string, name: string): Promise<string> {
-  const result = await server.app.categories.create(userId, { name, hue: 225 });
+  const result = await server.app.categories.create(userId, { name, colour: '#1a99bf' });
   if (typeof result === 'string') throw new Error(result);
   return result.id;
 }
@@ -98,6 +98,8 @@ function booked(
     amountMinor,
     currency: 'EUR',
     description: `text ${index}`,
+    counterparty: null,
+    bankReference: null,
     categoryId,
     categorySource: categoryId === null ? null : 'user',
     suggestedCategoryId: null,
@@ -106,7 +108,9 @@ function booked(
 }
 
 function pending(account: Account, position: number, bookingDate: string | null, valueDate: string | null, amountMinor: string) {
-  return { kind: 'pending', account, position, bookingDate, valueDate, amountMinor, currency: 'EUR', description: `pending ${position}` };
+  const amount = { amountMinor, currency: 'EUR' };
+  const texts = { description: `pending ${position}`, counterparty: null, bankReference: null };
+  return { kind: 'pending', account, position, bookingDate, valueDate, ...amount, ...texts };
 }
 
 async function answer(server: ApiServer, reader: Reader, query = ''): Promise<Answer> {
@@ -194,6 +198,29 @@ describe.skipIf(!databaseAvailable)('recent transactions', () => {
       automatic: 0,
       pending: 0,
     });
+  });
+
+  test('carries the counterparty of a booked entry and the bank reference of both kinds', async () => {
+    const server = shared();
+    const { sql } = server;
+    const alice = await seedOwner(server, 'alice-texts');
+    const main = await ownedAccount(sql, alice, 'alice-texts-main');
+    const [named = '', bare = ''] = await seedBookings(sql, main.id, [
+      { bookingDate: '2026-12-10', amountMinor: -100n },
+      { bookingDate: '2026-12-09', amountMinor: -200n },
+    ]);
+    await seedPending(sql, main.id, [
+      { position: 1, bookingDate: '2026-12-14', valueDate: null, amountMinor: -30n },
+      { position: 2, bookingDate: '2026-12-14', valueDate: null, amountMinor: -40n },
+    ]);
+    await sql`update bookings set counterparty = 'Testmarkt', bank_reference = 'REF-1' where id = ${named}`;
+    await sql`update pending_bookings set bank_reference = 'REF-2' where account_id = ${main.id} and position = 1`;
+    expect((await answer(server, alice)).transactions).toEqual([
+      { ...pending(main, 1, '2026-12-14', null, '-30'), bankReference: 'REF-2' },
+      pending(main, 2, '2026-12-14', null, '-40'),
+      { ...booked(main, named, '2026-12-10', '-100', 0), counterparty: 'Testmarkt', bankReference: 'REF-1' },
+      booked(main, bare, '2026-12-09', '-200', 1),
+    ]);
   });
 
   test('ties keep the bookings route order', async () => {

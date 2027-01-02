@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { formatAmount } from '../src/lib/format';
 import type { CardLayout } from '../src/lib/view-options';
 import {
   fixtureBookingAccounts,
@@ -14,6 +15,7 @@ import {
   type TransactionEntry,
   type TransactionsResponse,
 } from './support/fixtures';
+import { laidOut } from './support/laid-out';
 import { fixtureDefaultLayouts, type MockApi, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 import { cardOf, overlapping, sentLayout, storedViews, viewWrites } from './support/stored-views';
 
@@ -71,6 +73,8 @@ function accountEntries(account: { readonly id: string; readonly displayName: st
       amountMinor: String(-1000 - index),
       currency: 'EUR',
       description: `${account.displayName} entry ${index + 1}`,
+      counterparty: null,
+      bankReference: null,
       categoryId: null,
       categorySource: null,
       suggestedCategoryId: null,
@@ -250,6 +254,23 @@ test('Change account switches the card to another owned account that no card sho
   const layout = sentLayout(viewWrites(api.writes)[0]);
   expect(cardOf(layout, 'account-1').account).toBe(savings.id);
   expect(cardOf(layout, 'account-2').account).toBe(joint.id);
+});
+
+test('the month line runs on at the current balance from the last read day through today', async ({ page }) => {
+  const cash = fixtureCashBalance(month, '2026-12-11');
+  await openDashboard(page, {
+    ...storedViews({ dashboard: layoutWith({ account: everyday.id }) }),
+    ...accountReads().handlers,
+    'GET /api/cash-balance': () => ok(cash),
+  });
+  const card = accountRegion(page, 'Alpha Everyday Account');
+  const [cell, plot] = await laidOut(card.locator('li[aria-current="date"]'), card.getByRole('img'));
+  for (const daysAgo of [3, 2, 1, 0]) {
+    await page.mouse.move(cell.x - daysAgo * cell.width + cell.width / 4, plot.y + plot.height / 3);
+    const tooltip = card.locator('.recharts-tooltip-wrapper');
+    await expect(tooltip).toContainText(`${14 - daysAgo} Dec`);
+    await expect(tooltip).toContainText(`Balance${formatAmount(cash.current?.amountMinor ?? '', 'EUR', 'en-DE')}`);
+  }
 });
 
 test('with amounts hidden the balance is masked', async ({ page }) => {

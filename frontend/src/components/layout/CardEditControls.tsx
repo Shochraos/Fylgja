@@ -1,5 +1,6 @@
 import { GripVerticalIcon } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
+import { FullText } from '@/components/FullText';
 import { Button } from '@/components/ui/button';
 import { type Direction, moveCard, moveNarrow } from '@/lib/card-layout/layout-edits';
 import { cn } from '@/lib/utils';
@@ -67,7 +68,7 @@ export function CardEditControls({ card, draft }: CardEditControlsProps) {
         >
           <GripVerticalIcon aria-hidden="true" strokeWidth={1.75} />
         </Button>
-        <span className={cn('min-w-0 flex-1 truncate text-sm font-medium', !narrow && 'leading-8')}>{name}</span>
+        <FullText className={cn('flex-1 text-sm font-medium', !narrow && 'leading-8')}>{name}</FullText>
         <CardMenu card={card} draft={draft} name={name} editing={editing} />
       </div>
       {/* Round the bar and its card, so the bar belongs to the card below it; on the wide grid a hair below the card above. */}

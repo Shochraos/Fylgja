@@ -1,5 +1,6 @@
 import { ChartColumnStackedIcon, ChartNoAxesColumnIcon, ChartPieIcon, DiagramSankeyIcon, LayoutPanelLeftIcon } from 'lucide-react';
 import { useId, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { GridCard } from '@/components/layout/GridCard';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import { CardAction, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
@@ -9,10 +10,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { usePeriodSpending } from '@/hooks/use-period-spending';
 import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
-import { type Category, type UncategorizedIncome, useMonthlySpending } from '@/lib/category-reads';
+import { type AccountTransfers, type Category, type UncategorizedIncome, useMonthlySpending } from '@/lib/category-reads';
 import type { Overview } from '@/lib/dashboard-reads';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
-import { coverage, monthCoverage, type OverviewAccount } from '@/lib/spending-coverage';
+import { askedAccounts, type SpendingAccounts, spendingAccounts } from '@/lib/spending-accounts';
+import { coverage, monthCoverage } from '@/lib/spending-coverage';
 import { shapeFlow } from '@/lib/spending-flow';
 import { overTimeMonths, type PeriodChoice, type PeriodRange, periodRange } from '@/lib/spending-periods';
 import type { SpendingShape } from '@/lib/spending-shape';
@@ -28,12 +30,12 @@ import { NoSpending } from './NoSpending';
 import { PeriodSelect } from './PeriodSelect';
 import { SpendingRanking } from './SpendingRanking';
 
-// The Categories page's spending card: what the owned accounts spent in the
+// The Categories page's spending card: what the counted accounts spent in the
 // chosen period, in one currency, as Share, Ranking, Over time, Map and Flow. The
 // period belongs to the page, which the transactions table reads too; it, the
-// view and the currency reset per visit (ruling 5); grouping and pending come
-// from the page's stored view options. Charts cover every owned account,
-// whatever the transactions table shows (ruling 4). The size step, or the room
+// view and the currency reset per visit (ruling 5); grouping comes
+// from the page's stored view options. Charts count the accounts that
+// `lib/spending-accounts.ts` gives, whatever the transactions table shows (ruling 4). The size step, or the room
 // at a set height, sets the charts' height.
 
 type View = 'share' | 'ranking' | 'time' | 'map' | 'flow';
@@ -64,9 +66,11 @@ interface SpendingChartsProps {
 
 export function SpendingCharts({ overview, options, choice, onChoiceChange, today, step }: SpendingChartsProps) {
   const headingId = useId();
-  const accounts = ownedBankAccounts(overview);
-  const owns = accounts.length > 0;
+  const accounts = spendingAccounts(ownedBankAccounts(overview));
+  const owns = accounts.counted.length > 0;
   const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
+  // Kept here, so that the view stays while another period loads.
+  const [view, setView] = useState<View>('flow');
   const range = periodRange(choice, today);
   const { figures, currency, currencies, period, description, error, retry } = usePeriodSpending({
     accounts,
@@ -91,7 +95,9 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
                 {currencies.length > 1 && currency !== null ? (
                   <Select value={currency} onValueChange={setChosenCurrency}>
                     <SelectTrigger aria-label={`Currency: ${currency}`} size="sm">
-                      <SelectValue />
+                      <FullText>
+                        <SelectValue />
+                      </FullText>
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
                       {currencies.map((code) => (
@@ -113,7 +119,17 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
         {!owns ? (
           <NoOwnAccounts />
         ) : figures !== undefined ? (
-          <Spending {...figures} period={period} options={options} range={range} accounts={accounts} today={today} step={step} />
+          <Spending
+            {...figures}
+            view={view}
+            onViewChange={setView}
+            period={period}
+            options={options}
+            range={range}
+            accounts={accounts}
+            today={today}
+            step={step}
+          />
         ) : error !== null ? (
           <ErrorAlert title={failureTitle} message={messageFor(reasonOf(error))} onRetry={retry} />
         ) : (
@@ -135,16 +151,20 @@ function Loading() {
 }
 
 interface SpendingProps {
+  readonly view: View;
+  readonly onViewChange: (view: View) => void;
   /** The period's figures in one currency; `null` when there is no currency to show. */
   readonly shape: SpendingShape | null;
-  /** The period's uncategorised inflow, which Flow adds to the income. */
+  /** The period's uncategorised inflow in the shape's currency, which Flow adds to the income. */
   readonly income: readonly UncategorizedIncome[];
+  /** The period's transfers on every owned account, which Flow names. */
+  readonly transfers: readonly AccountTransfers[];
   /** “from 1 to 18 November”. */
   readonly period: string;
   readonly categories: readonly Category[];
   readonly options: CategoriesViewOptions;
   readonly range: PeriodRange;
-  readonly accounts: readonly OverviewAccount[];
+  readonly accounts: SpendingAccounts;
   readonly today: string;
   /** The card's size step: the charts' height, step 1 as before steps; Ranking lists rows and keeps its size. */
   readonly step: number;
@@ -152,13 +172,25 @@ interface SpendingProps {
 
 /**
  * The period's figures in one currency, or why there are none. A period with income but no spending keeps
- * the views: Ranking lists the income, Flow draws it as saved, the others say nothing was spent.
+ * the views: Flow draws it, Ranking lists the income categories, and the others say nothing was spent.
  */
-function Spending({ shape, income, period, categories, options, range, accounts, today, step }: SpendingProps) {
-  const [view, setView] = useState<View>('share');
-  const covered = coverage(accounts, range, today);
+function Spending({
+  view,
+  onViewChange,
+  shape,
+  income,
+  transfers,
+  period,
+  categories,
+  options,
+  range,
+  accounts,
+  today,
+  step,
+}: SpendingProps) {
+  const covered = coverage(accounts.counted, range, today);
 
-  if (shape === null || (shape.slices.length === 0 && shape.income.length === 0))
+  if (shape === null || (shape.slices.length === 0 && shape.income.length === 0 && income.length === 0))
     return <NoSpending coverage={covered} range={range} today={today} />;
   const spends = shape.slices.length > 0;
   // The coverage note above the views already names the synced days.
@@ -166,8 +198,12 @@ function Spending({ shape, income, period, categories, options, range, accounts,
 
   return (
     <div className="flex flex-col gap-5 set-height:grow">
-      <CoverageNote coverage={covered} today={today} />
-      <Tabs value={view} onValueChange={(next) => setView(next as View)} className="set-height:grow">
+      {/* A savings account that is not synced hides its transfers from Flow. */}
+      <CoverageNote
+        coverage={view === 'flow' ? coverage([...accounts.counted, ...accounts.savings], range, today) : covered}
+        today={today}
+      />
+      <Tabs value={view} onValueChange={(next) => onViewChange(next as View)} className="set-height:grow">
         <TabsList aria-label="Chart type" className="w-full @2xl/card:w-fit">
           {views.map(({ value, label, icon: Icon }) => (
             <TabsTrigger key={value} value={value}>
@@ -180,22 +216,25 @@ function Spending({ shape, income, period, categories, options, range, accounts,
           {spends ? <CategoryDonutChart shape={shape} period={period} step={step} /> : nothing}
         </TabsContent>
         <TabsContent value="ranking">
-          <SpendingRanking
-            title={cardTitle}
-            shape={shape}
-            categories={categories}
-            range={range}
-            accounts={accounts}
-            today={today}
-            period={period}
-          />
+          {spends || shape.income.length > 0 ? (
+            <SpendingRanking
+              title={cardTitle}
+              shape={shape}
+              categories={categories}
+              range={range}
+              accounts={accounts}
+              today={today}
+              period={period}
+            />
+          ) : (
+            nothing
+          )}
         </TabsContent>
         <TabsContent value="time" className="set-height:flex set-height:flex-col">
           {spends ? (
             <TimelineView
               shape={shape}
               categories={categories}
-              options={options}
               range={range}
               accounts={accounts}
               today={today}
@@ -214,7 +253,7 @@ function Spending({ shape, income, period, categories, options, range, accounts,
         </TabsContent>
         <TabsContent value="flow" className="set-height:flex set-height:flex-col">
           <CategoryFlowChart
-            flow={shapeFlow(shape, income, { includePending: options.includePending, groupSmallShares: options.groupSmallShares })}
+            flow={shapeFlow({ shape, income, transfers, accounts, groupSmallShares: options.groupSmallShares })}
             currency={shape.currency}
             step={step}
           />
@@ -227,27 +266,25 @@ function Spending({ shape, income, period, categories, options, range, accounts,
 interface TimelineViewProps {
   readonly shape: SpendingShape;
   readonly categories: readonly Category[];
-  readonly options: CategoriesViewOptions;
   readonly range: PeriodRange;
-  readonly accounts: readonly OverviewAccount[];
+  readonly accounts: SpendingAccounts;
   readonly today: string;
   readonly heightClassName: string;
 }
 
 /** Over time with its monthly read; each month is marked by how much of it is synced. */
-function TimelineView({ shape, categories, options, range, accounts, today, heightClassName }: TimelineViewProps) {
+function TimelineView({ shape, categories, range, accounts, today, heightClassName }: TimelineViewProps) {
   const months = overTimeMonths(range);
-  const monthly = useMonthlySpending(months, { pending: options.includePending });
+  const monthly = useMonthlySpending(months, askedAccounts(accounts));
   if (monthly.isError) {
     return <ErrorAlert title={failureTitle} message={messageFor(reasonOf(monthly.error))} onRetry={() => void monthly.refetch()} />;
   }
   if (monthly.data === undefined) return <ChartLoading title={cardTitle} />;
   const timeline = timelineOf(monthly.data, {
     currency: shape.currency,
-    includePending: options.includePending,
     categories,
     grouped: shape.grouped,
   });
-  const synced = new Map(timeline.columns.map(({ month }) => [month, monthCoverage(accounts, month, today)]));
+  const synced = new Map(timeline.columns.map(({ month }) => [month, monthCoverage(accounts.counted, month, today)]));
   return <CategoryTimelineChart timeline={timeline} currency={shape.currency} synced={synced} heightClassName={heightClassName} />;
 }

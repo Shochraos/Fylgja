@@ -34,6 +34,7 @@ import {
   fixturePreferences,
   fixtureSpendingTotals,
   fixtureTransactions,
+  fixtureTransfers,
   fixtureUncategorizedIncome,
   fixtureUser,
   fixtureUsers,
@@ -136,7 +137,6 @@ const dashboardOptions: ViewOptionsResponse = {
     trendAccounts: null,
     showProjection: true,
     showPreviousMonth: false,
-    shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
@@ -145,7 +145,7 @@ const dashboardOptions: ViewOptionsResponse = {
 };
 
 const categoriesOptions: ViewOptionsResponse = {
-  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null },
+  options: { panelOpen: true, groupSmallShares: true, layout: null },
   defaultLayout: fixtureDefaultLayouts.categories,
 };
 
@@ -367,33 +367,33 @@ export function categoryApi({
     const taken = categories.some(({ id, name: other }) => id !== self && other.toLowerCase() === name.toLowerCase());
     return taken ? 'categoryNameTaken' : undefined;
   };
-  /** `parseHue`: a whole number from 0 to 359, else `colourInvalid`. */
-  const hueValid = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 359;
+  /** `parseColour`: `#rrggbb` in any case, else `colourInvalid`. */
+  const colourValid = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
   const objectBody = (body: unknown): Record<string, unknown> =>
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-  /** The strict body schemas: a key other than `name` and `hue`, such as 1.0's `colour`, is `invalidRequest`. */
-  const unknownKey = (body: Record<string, unknown>) => Object.keys(body).some((key) => key !== 'name' && key !== 'hue');
+  /** The strict body schemas: a key other than `name` and `colour` is `invalidRequest`. */
+  const unknownKey = (body: Record<string, unknown>) => Object.keys(body).some((key) => key !== 'name' && key !== 'colour');
 
   const handlers: MockApi = {
     'GET /api/categories': () => ok({ categories: sorted() } satisfies CategoriesResponse),
     'POST /api/categories': ({ body }) => {
       const fields = objectBody(body);
       if (unknownKey(fields)) return invalidRequest;
-      const { name, hue } = fields;
-      const reason = nameReason(name) ?? (hueValid(hue) ? undefined : 'colourInvalid');
+      const { name, colour } = fields;
+      const reason = nameReason(name) ?? (colourValid(colour) ? undefined : 'colourInvalid');
       if (reason !== undefined) return refusal(reason);
       if (categories.filter(({ builtIn }) => builtIn === null).length >= 100) return refusal('categoryLimitReached');
       created += 1;
       const id = `0c000000-0000-4000-8000-${String(created).padStart(12, '0')}`;
-      categories.push({ id, name: String(name).trim(), hue: Number(hue), builtIn: null });
+      categories.push({ id, name: String(name).trim(), colour: String(colour).toLowerCase(), builtIn: null });
       return { status: 201, json: { id } };
     },
     'PATCH /api/categories/:id': ({ params, body }) => {
       const change = objectBody(body);
-      if (unknownKey(change) || (change.name === undefined && change.hue === undefined)) return invalidRequest;
+      if (unknownKey(change) || (change.name === undefined && change.colour === undefined)) return invalidRequest;
       const reason =
         (change.name === undefined ? undefined : nameReason(change.name, params.id)) ??
-        (change.hue === undefined || hueValid(change.hue) ? undefined : 'colourInvalid');
+        (change.colour === undefined || colourValid(change.colour) ? undefined : 'colourInvalid');
       if (reason !== undefined) return refusal(reason);
       const category = categories.find(({ id }) => id === params.id);
       if (category === undefined) return notFound;
@@ -403,7 +403,7 @@ export function categoryApi({
           ? {
               ...item,
               ...(change.name === undefined ? {} : { name: String(change.name).trim() }),
-              ...(change.hue === undefined ? {} : { hue: Number(change.hue) }),
+              ...(change.colour === undefined ? {} : { colour: String(change.colour).toLowerCase() }),
             }
           : item,
       );
@@ -488,22 +488,22 @@ export function categoryApi({
     },
     'GET /api/spending': ({ query }) => {
       const period = periodOf(query.from, query.to);
-      const pending = query.pending ?? 'false';
-      if (period === undefined || (pending !== 'true' && pending !== 'false')) return invalidRequest;
+      if (period === undefined) return invalidRequest;
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
       if (refused !== undefined) return refused;
-      const counted = entries(period).filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
+      const listed = entries(period);
+      const counted = listed.filter((entry) => chosen === undefined || chosen.includes(entry.account.id));
       return ok({
-        totals: fixtureSpendingTotals(counted, { pending: pending === 'true', transferId: transferId() }),
-        uncategorizedIncome: fixtureUncategorizedIncome(counted, { pending: pending === 'true' }),
+        totals: fixtureSpendingTotals(counted, transferId()),
+        uncategorizedIncome: fixtureUncategorizedIncome(counted),
+        // Every owned account's, whatever `accounts` chooses.
+        transfers: fixtureTransfers(listed, transferId()),
       } satisfies SpendingResponse);
     },
     'GET /api/spending/monthly': ({ query }) => {
       const { from, to } = query;
-      const pending = query.pending ?? 'false';
       if (from === undefined || to === undefined || !monthPattern.test(from) || !monthPattern.test(to) || from > to) return invalidRequest;
-      if (pending !== 'true' && pending !== 'false') return invalidRequest;
       const chosen = chosenAccounts(query.accounts);
       const refused = accountReply(chosen);
       if (refused !== undefined) return refused;
@@ -517,7 +517,7 @@ export function categoryApi({
             entries({ from: `${month}-01`, to: lastDayOfMonth(month) }).filter(
               (entry) => chosen === undefined || chosen.includes(entry.account.id),
             ),
-            { pending: pending === 'true', transferId: transferId() },
+            transferId(),
           ),
         })),
       } satisfies MonthlySpendingResponse);

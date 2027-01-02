@@ -48,14 +48,14 @@ const categoryId = (name: string) => {
 };
 
 /** What the spending mock answers for a period on the pinned day. */
-const totalsOf = (from: string, to: string, pending = false) => fixtureSpendingTotals(fixtureEntries({ from, to }, today), { pending });
+const totalsOf = (from: string, to: string) => fixtureSpendingTotals(fixtureEntries({ from, to }, today));
 /** The spending of a period's totals: the positive EUR totals summed. */
 const spentOf = (totals: readonly SpendingTotal[]) =>
   totals
     .filter(({ currency, spentMinor }) => currency === 'EUR' && BigInt(spentMinor) > 0n)
     .reduce((sum, { spentMinor }) => sum + BigInt(spentMinor), 0n);
 const spentIn = (totals: readonly SpendingTotal[], id: string | null) =>
-  BigInt(totals.find((total) => total.categoryId === id && !total.pending)?.spentMinor ?? '0');
+  BigInt(totals.find((total) => total.categoryId === id)?.spentMinor ?? '0');
 
 const november = totalsOf('2026-11-01', '2026-11-30');
 const novemberSpent = spentOf(november);
@@ -66,8 +66,8 @@ const chartsCard = (page: Page) => main(page).getByRole('region', { name: 'Where
 const tabPanel = (card: Locator, name: string) => card.getByRole('tabpanel', { name });
 const legend = (card: Locator) => tabPanel(card, 'Share').getByRole('listitem');
 
-const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean; includePending: boolean }>): ViewOptionsResponse => ({
-  options: { panelOpen: true, groupSmallShares: true, includePending: false, layout: null, ...changes },
+const categoriesOptions = (changes: Partial<{ groupSmallShares: boolean }>): ViewOptionsResponse => ({
+  options: { panelOpen: true, groupSmallShares: true, layout: null, ...changes },
   defaultLayout: fixtureDefaultLayouts.categories,
 });
 
@@ -79,6 +79,12 @@ async function openPage(page: Page, overrides: Partial<MockApi> = {}) {
   await page.clock.setFixedTime(now);
   await mockApi(page, { ...categoryApi({ today }).handlers, ...overrides });
   await page.goto('/categories');
+}
+
+/** The page with the card's Share view open. */
+async function openShare(page: Page, overrides: Partial<MockApi> = {}) {
+  await openPage(page, overrides);
+  await chartsCard(page).getByRole('tab', { name: 'Share' }).click();
 }
 
 /** The overview with every account the user owns or co-owns covered from `coveredFrom` to `through`. */
@@ -109,7 +115,7 @@ const viewOptionsWith = (options: ViewOptionsResponse) => (request: MockRequest)
 
 test.describe('spending charts', () => {
   test('the share view shows the headline, the period and a legend', async ({ page }) => {
-    await openPage(page);
+    await openShare(page);
     const card = chartsCard(page);
 
     await expect(card.getByRole('heading', { name: 'Where the money went' })).toBeVisible();
@@ -140,7 +146,7 @@ test.describe('spending charts', () => {
     page.on('console', (message) => {
       if (message.text().includes('Content Security Policy')) violations.push(message.text());
     });
-    await openPage(page);
+    await openShare(page);
     const card = chartsCard(page);
     const total = euros(novemberSpent);
 
@@ -175,16 +181,15 @@ test.describe('spending charts', () => {
   test('the ranking compares with the same days of the month before', async ({ page }) => {
     // October 1 to 18: Housing higher, Groceries absent, Transport equal, Eating out and Uncategorized lower.
     const october: SpendingTotal[] = [
-      { currency: 'EUR', categoryId: categoryId('Housing'), pending: false, spentMinor: '20000', count: 2 },
+      { currency: 'EUR', categoryId: categoryId('Housing'), spentMinor: '20000', count: 2 },
       {
         currency: 'EUR',
         categoryId: categoryId('Transport'),
-        pending: false,
         spentMinor: String(spentIn(november, categoryId('Transport'))),
         count: 3,
       },
-      { currency: 'EUR', categoryId: categoryId('Eating out'), pending: false, spentMinor: '5720', count: 3 },
-      { currency: 'EUR', categoryId: null, pending: false, spentMinor: '94795', count: 4 },
+      { currency: 'EUR', categoryId: categoryId('Eating out'), spentMinor: '5720', count: 3 },
+      { currency: 'EUR', categoryId: null, spentMinor: '94795', count: 4 },
     ];
     await openPage(page, {
       'GET /api/spending': spendingWith((totals, { query }) =>
@@ -208,7 +213,7 @@ test.describe('spending charts', () => {
 
   test('a category with more refunds than purchases is income, never a slice', async ({ page }) => {
     const eatingOut = categoryId('Eating out');
-    await openPage(page, {
+    await openShare(page, {
       'GET /api/spending': spendingWith((totals) =>
         totals.map((total) => (total.categoryId === eatingOut ? { ...total, spentMinor: '-5000' } : total)),
       ),
@@ -228,14 +233,15 @@ test.describe('spending charts', () => {
     await expect(income.getByText(signedEuros(5000n), { exact: true })).toHaveClass(/text-positive/);
   });
 
-  test('another period changes the label and the figures', async ({ page }) => {
-    await openPage(page);
+  test('another period changes the label and the figures, and keeps the chosen view', async ({ page }) => {
+    await openShare(page);
     const card = chartsCard(page);
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
 
     await card.getByRole('combobox', { name: 'Period' }).click();
     await page.getByRole('option', { name: 'October 2026' }).click();
     await expect(spentLine(card, euros(spentOf(totalsOf('2026-10-01', '2026-10-31'))), '2026-10-01', '2026-10-31')).toBeVisible();
+    await expect(card.getByRole('tab', { name: 'Share' })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a custom range takes at most 366 days', async ({ page }) => {
@@ -283,42 +289,14 @@ test.describe('spending charts', () => {
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
   });
 
-  test('the text alternatives name the largest slice even when it is Pending', async ({ page }) => {
-    const pendingMinor = novemberSpent * 2n;
-    await openPage(page, {
-      'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ includePending: true })),
-      'GET /api/spending': spendingWith((totals, request) =>
-        request.query.from === '2026-11-01' && request.query.pending === 'true'
-          ? [
-              ...totals.filter((total) => !total.pending),
-              { currency: 'EUR', categoryId: null, pending: true, spentMinor: pendingMinor.toString(), count: 1 },
-            ]
-          : totals,
-      ),
-    });
-    const card = chartsCard(page);
-    const total = novemberSpent + pendingMinor;
-    const largest = new RegExp(`: Pending is the largest at ${literal(percent(shareOf(pendingMinor, total)))}\\.`);
-    await expect(legend(card).filter({ hasText: 'Pending' })).toContainText(euros(pendingMinor));
-    await expect(tabPanel(card, 'Share').getByRole('img').first()).toHaveAttribute('aria-label', largest);
-
-    await card.getByRole('tab', { name: 'Ranking' }).click();
-    await expect(tabPanel(card, 'Ranking').getByRole('list').first()).toHaveAttribute(
-      'aria-label',
-      new RegExp(`largest first: Pending at ${literal(euros(pendingMinor))}\\.`),
-    );
-
-    await card.getByRole('tab', { name: 'Map' }).click();
-    await expect(tabPanel(card, 'Map').getByRole('img').first()).toHaveAttribute('aria-label', largest);
-  });
-
   test('a period with only income keeps Ranking and says nothing was spent', async ({ page }) => {
     const groceries = categoryId('Groceries');
-    await openPage(page, {
+    await openShare(page, {
       'GET /api/spending': () =>
         ok({
-          totals: [{ currency: 'EUR', categoryId: groceries, pending: false, spentMinor: '-5000', count: 1 }],
+          totals: [{ currency: 'EUR', categoryId: groceries, spentMinor: '-5000', count: 1 }],
           uncategorizedIncome: [],
+          transfers: [],
         } satisfies SpendingResponse),
     });
     const card = chartsCard(page);
@@ -341,23 +319,15 @@ test.describe('spending charts', () => {
   });
 
   test('small shares stay apart when grouping is off', async ({ page }) => {
-    await openPage(page, { 'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ groupSmallShares: false })) });
+    await openShare(page, { 'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ groupSmallShares: false })) });
     const items = legend(chartsCard(page));
     await expect(items.filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     await expect(items.filter({ hasText: 'Other' })).toHaveCount(0);
   });
 
-  test('pending entries show as one Pending entry', async ({ page }) => {
-    await openPage(page, { 'GET /api/preferences/views/:page': viewOptionsWith(categoriesOptions({ includePending: true })) });
-    const card = chartsCard(page);
-    const pending = spentOf(totalsOf('2026-11-01', '2026-11-30', true)) - novemberSpent;
-    await expect(legend(card).filter({ hasText: 'Pending' })).toContainText(euros(pending));
-    await expect(spentLine(card, euros(novemberSpent + pending), '2026-11-01', today)).toBeVisible();
-  });
-
   test('two currencies offer a currency choice', async ({ page }) => {
-    const usd: SpendingTotal = { currency: 'USD', categoryId: categoryId('Groceries'), pending: false, spentMinor: '5000', count: 1 };
-    await openPage(page, { 'GET /api/spending': spendingWith((totals) => [...totals, usd]) });
+    const usd: SpendingTotal = { currency: 'USD', categoryId: categoryId('Groceries'), spentMinor: '5000', count: 1 };
+    await openShare(page, { 'GET /api/spending': spendingWith((totals) => [...totals, usd]) });
     const card = chartsCard(page);
     const currency = card.getByRole('combobox', { name: 'Currency' });
     // The currency with the larger spending comes first.
@@ -380,7 +350,7 @@ test.describe('spending charts', () => {
   });
 
   test('hide amounts masks the total and the legend but keeps the shares', async ({ page }) => {
-    await openPage(page, { 'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }) });
+    await openShare(page, { 'GET /api/auth/me': () => ok({ ...fixtureMe, preferences: { ...fixtureMe.preferences, hideAmounts: true } }) });
     const card = chartsCard(page);
     const uncategorized = legend(card).filter({ hasText: 'Uncategorized' });
     await expect(uncategorized).toContainText(percent(shareOf(novemberUncategorized, novemberSpent)));
@@ -444,7 +414,7 @@ test.describe('sync coverage', () => {
   test('nothing spent in a period past the last sync is not yet known', async ({ page }) => {
     await openPage(page, {
       'GET /api/overview': () => ok(overviewCovering('2026-08-20', '2026-11-16')),
-      'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [] } satisfies SpendingResponse),
+      'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [], transfers: [] } satisfies SpendingResponse),
     });
     const card = chartsCard(page);
     await expect(card.getByText(`Bookings after ${dayMonth('2026-11-16')} are not synced yet`, { exact: true })).toBeVisible();
@@ -452,7 +422,9 @@ test.describe('sync coverage', () => {
   });
 
   test('nothing spent in a synced period says so', async ({ page }) => {
-    await openPage(page, { 'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [] } satisfies SpendingResponse) });
+    await openPage(page, {
+      'GET /api/spending': () => ok({ totals: [], uncategorizedIncome: [], transfers: [] } satisfies SpendingResponse),
+    });
     const card = chartsCard(page);
     await expect(card.getByText(`Nothing spent from ${rangeOf('2026-11-01', today)}`, { exact: true })).toBeVisible();
     await expect(card.getByText(/Totals cover only those days/)).toHaveCount(0);

@@ -481,6 +481,31 @@ export const fixtureOverview: OverviewResponse = {
   },
 };
 
+/** A credit card account of the fixture login, without a balance yet. */
+export const fixtureCreditCard: Extract<OverviewBankGroup['items'][number], { kind: 'account' }> = {
+  ...owned,
+  kind: 'account',
+  id: 'f8a9b0c1-2d3e-4f4a-8b5c-6d7e8f9a0b1c',
+  accountKind: 'creditCard',
+  displayName: 'Alpha Credit Card',
+  iban: 'DE44500105175407324931',
+  currency: 'EUR',
+  counted: true,
+  balance: null,
+  afterPending: null,
+  monthChange: null,
+  through: null,
+  coveredFrom: null,
+  synced: true,
+  lastCompleteSync: null,
+};
+
+/** The fixture overview with the credit card in the login's group. */
+export const fixtureCreditCardOverview: OverviewResponse = {
+  ...fixtureOverview,
+  banks: fixtureOverview.banks.map((group, index) => (index === 0 ? { ...group, items: [...group.items, fixtureCreditCard] } : group)),
+};
+
 /** No bank group, no manual account and nothing shared: the dashboard's first run. */
 export const fixtureEmptyOverview: OverviewResponse = {
   banks: [],
@@ -991,15 +1016,15 @@ const eatingOutCategoryId = '1ac0d1e2-3f4a-4b5c-9d6e-8f9a0b1c2d34';
 const transportCategoryId = '2bd1e2f3-4a5b-4c6d-8e7f-9a0b1c2d3e45';
 const subscriptionsCategoryId = '3ce2f3a4-5b6c-4d7e-9f8a-0b1c2d3e4f56';
 
-/** Transfer first (hue 110, as the server gives it), then the user's own categories by name. */
+/** Transfer first, in the colour the server gives it, then the user's own categories by name. */
 export const fixtureCategories: CategoriesResponse = {
   categories: [
-    { id: transferCategoryId, name: 'Transfer', hue: 110, builtIn: 'transfer' },
-    { id: eatingOutCategoryId, name: 'Eating out', hue: 42, builtIn: null },
-    { id: groceriesCategoryId, name: 'Groceries', hue: 140, builtIn: null },
-    { id: housingCategoryId, name: 'Housing', hue: 82, builtIn: null },
-    { id: subscriptionsCategoryId, name: 'Subscriptions', hue: 185, builtIn: null },
-    { id: transportCategoryId, name: 'Transport', hue: 330, builtIn: null },
+    { id: transferCategoryId, name: 'Transfer', colour: '#b0b257', builtIn: 'transfer' },
+    { id: eatingOutCategoryId, name: 'Eating out', colour: '#e58f6e', builtIn: null },
+    { id: groceriesCategoryId, name: 'Groceries', colour: '#7eb771', builtIn: null },
+    { id: housingCategoryId, name: 'Housing', colour: '#d2a651', builtIn: null },
+    { id: subscriptionsCategoryId, name: 'Subscriptions', colour: '#18ada0', builtIn: null },
+    { id: transportCategoryId, name: 'Transport', colour: '#b977b3', builtIn: null },
   ],
 };
 
@@ -1009,6 +1034,7 @@ export type PendingEntry = Extract<TransactionEntry, { kind: 'pending' }>;
 export type SpendingResponse = InferResponseType<Api['api']['spending']['$get'], 200>;
 export type SpendingTotal = SpendingResponse['totals'][number];
 export type UncategorizedIncome = SpendingResponse['uncategorizedIncome'][number];
+export type AccountTransfers = SpendingResponse['transfers'][number];
 export type MonthlySpendingResponse = InferResponseType<Api['api']['spending']['monthly']['$get'], 200>;
 
 const everyday = { id: everydayAccountId, displayName: 'Alpha Everyday Account' };
@@ -1045,6 +1071,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-2499',
       currency: 'EUR',
       description: 'Testshop Online',
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'pending',
@@ -1055,6 +1083,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-1250',
       currency: 'EUR',
       description: null,
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'booked',
@@ -1065,6 +1095,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-6418',
       currency: 'EUR',
       description: 'Testmarkt Filiale 12',
+      counterparty: 'Testmarkt GmbH',
+      bankReference: 'TM-0012-4711',
       categoryId: groceriesCategoryId,
       categorySource: 'user',
       suggestedCategoryId: null,
@@ -1079,6 +1111,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '50000',
       currency: 'EUR',
       description: 'Transfer from Alpha Savings Account',
+      counterparty: null,
+      bankReference: null,
       categoryId: transferCategoryId,
       categorySource: 'user',
       suggestedCategoryId: null,
@@ -1093,6 +1127,8 @@ export const fixtureTransactions: TransactionsResponse = {
       amountMinor: '-89000',
       currency: 'EUR',
       description: 'Rent December',
+      counterparty: null,
+      bankReference: null,
       categoryId: null,
       categorySource: null,
       suggestedCategoryId: null,
@@ -1107,6 +1143,8 @@ interface MonthlyBooking {
   readonly description: string;
   readonly amountMinor: string;
   readonly categoryId: string | null;
+  readonly counterparty?: string;
+  readonly bankReference?: string;
 }
 
 /**
@@ -1132,7 +1170,15 @@ export const fixtureMonthlyBookings: readonly MonthlyBooking[] = [
   { day: 10, account: everyday, description: 'Rent <Month>', amountMinor: '-89000', categoryId: null },
   { day: 11, account: everyday, description: 'Transfer from Alpha Savings Account', amountMinor: '50000', categoryId: transferCategoryId },
   { day: 11, account: savings, description: 'Transfer to Alpha Everyday Account', amountMinor: '-50000', categoryId: transferCategoryId },
-  { day: 12, account: everyday, description: 'Testmarkt Filiale 12', amountMinor: '-6418', categoryId: groceriesCategoryId },
+  {
+    day: 12,
+    account: everyday,
+    description: 'Testmarkt Filiale 12',
+    amountMinor: '-6418',
+    categoryId: groceriesCategoryId,
+    counterparty: 'Testmarkt GmbH',
+    bankReference: 'TM-0012-4711',
+  },
   { day: 15, account: everyday, description: 'Testkino Ticket', amountMinor: '-2400', categoryId: null },
   { day: 15, account: joint, description: 'Biomarkt Example', amountMinor: '-2675', categoryId: groceriesCategoryId },
   { day: 16, account: everyday, description: 'Burger Example', amountMinor: '-1590', categoryId: eatingOutCategoryId },
@@ -1198,6 +1244,8 @@ function bookingsOf(month: string, today: string): BookedEntry[] {
       amountMinor: line.amountMinor,
       currency: 'EUR',
       description: line.description.replace('<Month>', name),
+      counterparty: line.counterparty ?? null,
+      bankReference: line.bankReference ?? null,
       categoryId: line.categoryId,
       categorySource: line.categoryId === null ? null : 'user',
       suggestedCategoryId: null,
@@ -1218,6 +1266,8 @@ function pendingOf(today: string): PendingEntry[] {
       amountMinor: '-2499',
       currency: 'EUR',
       description: 'Testshop Online',
+      counterparty: null,
+      bankReference: null,
     },
     {
       kind: 'pending',
@@ -1228,6 +1278,8 @@ function pendingOf(today: string): PendingEntry[] {
       amountMinor: '-1250',
       currency: 'EUR',
       description: null,
+      counterparty: null,
+      bankReference: null,
     },
   ];
 }
@@ -1264,27 +1316,22 @@ export function fixtureEntries(range: { readonly from: string; readonly to: stri
 
 /**
  * What the spending routes answer for `entries`: per currency and category the net outflow and the number of
- * bookings; Uncategorized only from outgoing bookings; Transfer and zero totals left out; with `pending`, the outgoing
- * pending entries as Uncategorized pending totals.
+ * bookings; Uncategorized only from outgoing bookings; pending entries, Transfer and zero totals left out.
  */
-export function fixtureSpendingTotals(
-  entries: readonly TransactionEntry[],
-  { pending, transferId = transferCategoryId }: { readonly pending: boolean; readonly transferId?: string },
-): SpendingTotal[] {
+export function fixtureSpendingTotals(entries: readonly TransactionEntry[], transferId: string = transferCategoryId): SpendingTotal[] {
   const totals = new Map<string, SpendingTotal>();
   for (const entry of entries) {
+    if (entry.kind === 'pending') continue;
     const amount = BigInt(entry.amountMinor);
-    const categoryId = entry.kind === 'booked' ? entry.categoryId : null;
-    if (entry.kind === 'pending' && !pending) continue;
+    const { categoryId } = entry;
     if (categoryId === transferId) continue;
     if (categoryId === null && amount >= 0n) continue;
-    const key = `${entry.currency}/${categoryId}/${entry.kind}`;
+    const key = `${entry.currency}/${categoryId}`;
     const before = totals.get(key);
     const spent = (before === undefined ? 0n : BigInt(before.spentMinor)) - amount;
     totals.set(key, {
       currency: entry.currency,
       categoryId,
-      pending: entry.kind === 'pending',
       spentMinor: spent.toString(),
       count: (before?.count ?? 0) + 1,
     });
@@ -1293,30 +1340,40 @@ export function fixtureSpendingTotals(
 }
 
 /**
- * What `GET /api/spending` answers as `uncategorizedIncome` for these entries, as the server sums it: per currency and
- * kind, the incoming uncategorised bookings and, with `pending`, the incoming pending entries; zero sums left out;
- * sorted by currency, booked before pending.
+ * What `GET /api/spending` answers as `uncategorizedIncome` for these entries, as the server sums it: per currency
+ * the incoming uncategorised bookings; zero sums left out; sorted by currency.
  */
-export function fixtureUncategorizedIncome(
-  entries: readonly TransactionEntry[],
-  { pending }: { readonly pending: boolean },
-): UncategorizedIncome[] {
+export function fixtureUncategorizedIncome(entries: readonly TransactionEntry[]): UncategorizedIncome[] {
   const sums = new Map<string, UncategorizedIncome>();
   for (const entry of entries) {
+    if (entry.kind === 'pending' || entry.categoryId !== null) continue;
     const amount = BigInt(entry.amountMinor);
-    if (entry.kind === 'pending' ? !pending : entry.categoryId !== null) continue;
     if (amount <= 0n) continue;
-    const key = `${entry.currency}/${entry.kind}`;
-    const before = sums.get(key);
+    const before = sums.get(entry.currency);
     const income = (before === undefined ? 0n : BigInt(before.incomeMinor)) + amount;
-    sums.set(key, {
+    sums.set(entry.currency, {
       currency: entry.currency,
-      pending: entry.kind === 'pending',
       incomeMinor: income.toString(),
       count: (before?.count ?? 0) + 1,
     });
   }
-  return [...sums.values()].sort((left, right) =>
-    left.currency < right.currency ? -1 : left.currency > right.currency ? 1 : Number(left.pending) - Number(right.pending),
-  );
+  return [...sums.values()].sort((left, right) => (left.currency < right.currency ? -1 : 1));
+}
+
+/**
+ * What `GET /api/spending` answers as `transfers` for these entries: per account and currency the signed sum of the
+ * bookings in Transfer, zero sums left out, sorted by currency and account ID.
+ */
+export function fixtureTransfers(entries: readonly TransactionEntry[], transferId: string = transferCategoryId): AccountTransfers[] {
+  const sums = new Map<string, AccountTransfers>();
+  for (const entry of entries) {
+    if (entry.kind === 'pending' || entry.categoryId !== transferId) continue;
+    const key = `${entry.currency} ${entry.account.id}`;
+    const net = BigInt(sums.get(key)?.netMinor ?? '0') + BigInt(entry.amountMinor);
+    sums.set(key, { accountId: entry.account.id, currency: entry.currency, netMinor: net.toString() });
+  }
+  return [...sums]
+    .filter(([, { netMinor }]) => netMinor !== '0')
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([, transfers]) => transfers);
 }

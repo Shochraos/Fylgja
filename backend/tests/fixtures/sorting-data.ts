@@ -3,7 +3,8 @@ import { type AssignmentSource, neededPayees } from '../../src/categories/sortin
 import { seedRun } from './read-api-data';
 
 export async function seedCategory(sql: SQL, userId: string, name: string): Promise<string> {
-  const [row]: { id: string }[] = await sql`insert into categories (user_id, name, hue) values (${userId}, ${name}, 225) returning id`;
+  const [row]: { id: string }[] =
+    await sql`insert into categories (user_id, name, colour) values (${userId}, ${name}, '#1a99bf') returning id`;
   if (row === undefined) throw new Error('no category');
   return row.id;
 }

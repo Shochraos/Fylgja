@@ -89,6 +89,8 @@ const recentBooked = z.object({
   amountMinor,
   currency: z.string(),
   description: z.string().nullable(),
+  counterparty: z.string().nullable(),
+  bankReference: z.string().nullable(),
   categoryId: z.string().nullable(),
   categorySource: z.enum(assignmentSources).nullable(),
   suggestedCategoryId: z.string().nullable(),
@@ -104,6 +106,8 @@ const recentPending = z.object({
   amountMinor,
   currency: z.string(),
   description: z.string().nullable(),
+  counterparty: z.null(),
+  bankReference: z.string().nullable(),
 });
 
 const run = z.object({

@@ -27,6 +27,8 @@ import { HeldLoginGroup, LoginlessGroup, ManualBankGroup, SharedGroup } from './
 
 interface AccountsCardProps {
   readonly overview: Overview;
+  /** `overview` is still the answer from before the last option change, and the groups' totals may change. */
+  readonly stale: boolean;
   /** Opens the page's Add bank dialog, which leads on to Choose accounts. */
   readonly onAddBank: () => void;
   /** The page's Choose accounts flow, whose dialog lives in the route. */
@@ -35,7 +37,7 @@ interface AccountsCardProps {
   readonly step: number;
 }
 
-export function AccountsCard({ overview, onAddBank, choice, step }: AccountsCardProps) {
+export function AccountsCard({ overview, stale, onAddBank, choice, step }: AccountsCardProps) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // A dialog whose opener left (Recover turning into the sign-in dialog) hands focus to the heading.
@@ -47,6 +49,7 @@ export function AccountsCard({ overview, onAddBank, choice, step }: AccountsCard
     <FocusReturnContext value={focusHeading}>
       <GridCard
         labelledBy={headingId}
+        busy={stale}
         header={
           <CardHeader>
             <h2 id={headingId} ref={heading} tabIndex={-1} className="text-base leading-snug font-semibold outline-none">

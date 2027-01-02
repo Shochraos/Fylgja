@@ -1,20 +1,25 @@
-import { type SpendingTotal, spendingTotals, type UncategorizedIncome, uncategorizedIncome } from '../categories/spending';
+import {
+  type AccountTransfers,
+  type SpendingTotal,
+  spendingTotals,
+  type UncategorizedIncome,
+  uncategorizedIncome,
+} from '../categories/spending';
 import { addDays, lastDayOfPreviousMonth, monthRange } from '../dates/calendar-month';
 import type { MonthSpendingRow, PostgresSpendingReads, SpendingQuery } from '../storage/postgres-spending-reads';
 
-type Rows = Pick<PostgresSpendingReads, 'monthlyRows'>;
+type Rows = Pick<PostgresSpendingReads, 'monthlyRows' | 'periodRows'>;
 
 export interface MonthlyQuery {
   readonly from: string;
   readonly to: string;
   readonly accounts: readonly string[] | undefined;
-  readonly pending: boolean;
-  readonly today: string;
 }
 
 export interface PeriodSpending {
   readonly totals: readonly SpendingTotal[];
   readonly uncategorizedIncome: readonly UncategorizedIncome[];
+  readonly transfers: readonly AccountTransfers[];
 }
 
 export interface MonthSpending {
@@ -44,9 +49,13 @@ export class SpendingReads {
   }
 
   async period(userId: string, query: SpendingQuery): Promise<PeriodSpending | 'notFound'> {
-    const rows = await this.#store.monthlyRows(userId, query);
+    const rows = await this.#store.periodRows(userId, query);
     if (rows === 'notFound') return rows;
-    return { totals: spendingTotals(rows), uncategorizedIncome: uncategorizedIncome(rows) };
+    return {
+      totals: spendingTotals(rows.spending),
+      uncategorizedIncome: uncategorizedIncome(rows.spending),
+      transfers: rows.transfers,
+    };
   }
 
   async monthly(userId: string, query: MonthlyQuery): Promise<readonly MonthSpending[] | 'notFound'> {

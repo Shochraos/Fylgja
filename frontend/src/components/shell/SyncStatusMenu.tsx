@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { LandmarkIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
+import { FullText } from '@/components/FullText';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
 import {
   DropdownMenu,
@@ -75,7 +76,9 @@ function SyncMenuLogins({ overview }: { readonly overview: SyncOverview }) {
           <Link to="/settings/banks">
             <SyncDot tone={item.state} />
             <ItemContent>
-              <ItemTitle>{item.label}</ItemTitle>
+              <ItemTitle>
+                <FullText>{item.label}</FullText>
+              </ItemTitle>
             </ItemContent>
             <SyncStateBadge state={item.state} label={item.status} />
           </Link>

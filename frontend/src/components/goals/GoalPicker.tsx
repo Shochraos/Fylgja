@@ -1,5 +1,6 @@
 import { TargetIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { FullText } from '@/components/FullText';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Goal } from '@/lib/goal-reads';
 import { cn } from '@/lib/utils';
@@ -52,7 +53,7 @@ function PickerPopover({ row, goal, goals, onPick, onGone }: GoalPickerProps) {
           )}
         >
           <TargetIcon aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground" />
-          {goal === undefined ? null : <span className="truncate">{goal.name}</span>}
+          {goal === undefined ? null : <FullText>{goal.name}</FullText>}
         </button>
       </PopoverTrigger>
       <PopoverContent

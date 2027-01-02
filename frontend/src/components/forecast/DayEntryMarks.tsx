@@ -1,3 +1,4 @@
+import { FullText } from '@/components/FullText';
 import { chipRoom, dotRoom, fitEntries } from '@/lib/calendar-entries';
 import { keyedEntries } from '@/lib/forecast-entry-keys';
 import { useShownChange } from '@/lib/shown-amount';
@@ -31,7 +32,7 @@ export function DayEntryMarks({ entries, booked, currency }: DayEntryMarksProps)
             className={cn('flex min-w-0 items-center gap-1 rounded-sm px-1.5 py-px', chipLook(entry.kind, booked))}
           >
             <KindIcon kind={entry.kind} className="size-3" />
-            <span className="min-w-0 flex-1 truncate">{entryName(entry)}</span>
+            <FullText className="flex-1">{entryName(entry)}</FullText>
             <span className="hidden shrink-0 tabular-nums @5xl/card:inline">{signed(entry.amountMinor, currency)}</span>
           </span>
         ))}

@@ -4,15 +4,19 @@ export const builtInCategories = ['transfer'] as const;
 
 export type BuiltInCategory = (typeof builtInCategories)[number];
 
-export const maxHue = 359;
+/** A stored colour: `#rrggbb` in lower case. */
+export const colourPattern = /^#[0-9a-f]{6}$/;
+
+/** An sRGB colour that passed `parseColour`; the type keeps it apart from a refusal's reason. */
+export type Colour = `#${string}`;
 
 export const maxCategoriesPerUser = 100;
 
 export const maxAssignedBookings = 500;
 
-export const transferCategory = { name: 'Transfer', hue: 110, builtIn: 'transfer' } as const satisfies {
+export const transferCategory = { name: 'Transfer', colour: '#b0b257', builtIn: 'transfer' } as const satisfies {
   name: string;
-  hue: number;
+  colour: Colour;
   builtIn: BuiltInCategory;
 };
 
@@ -26,6 +30,12 @@ export function parseCategoryName(
   return reservedNames.has(name.toLowerCase()) ? { reason: 'categoryNameTaken' } : { name };
 }
 
-export function parseHue(value: unknown): number | 'colourInvalid' {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maxHue ? value : 'colourInvalid';
+/** Takes `#rrggbb` in upper or lower case and gives it in lower case, as it is stored. */
+export function parseColour(value: unknown): Colour | 'colourInvalid' {
+  const colour = typeof value === 'string' ? value.toLowerCase() : '';
+  return isColour(colour) ? colour : 'colourInvalid';
+}
+
+function isColour(text: string): text is Colour {
+  return colourPattern.test(text);
 }

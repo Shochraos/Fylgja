@@ -6,7 +6,7 @@ import { categoriesQueryKey, categorySortingQueryKey, forecastQueryKey, transact
 import { isSessionReason } from './session';
 
 // The category writes and what each reads again (spec, Data): create, rename
-// and a new hue change the categories; delete also returns bookings to
+// and a new colour change the categories; delete also returns bookings to
 // Uncategorized, and an assignment moves bookings, so both change spending and
 // the transactions, the dashboard's recent list and uncategorised count
 // included, and the forecast, whose transfers and income follow the
@@ -32,8 +32,8 @@ export const movedQueryRoots: readonly Root[] = [spendingQueryKey, transactionsQ
 
 export interface NewCategory {
   readonly name: string;
-  /** Hue, 0 to 359. */
-  readonly hue: number;
+  /** `#rrggbb`. */
+  readonly colour: string;
 }
 
 /** Adds a category; answers its ID. */
@@ -41,7 +41,7 @@ export function useCreateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (category: NewCategory): Promise<{ readonly id: string }> => {
-      const response = await api.api.categories.$post({ json: { name: category.name, hue: category.hue } });
+      const response = await api.api.categories.$post({ json: { name: category.name, colour: category.colour } });
       if (response.status !== 201) throw await apiError(response);
       return await response.json();
     },
@@ -52,10 +52,10 @@ export function useCreateCategory() {
 export interface CategoryChange {
   readonly id: string;
   readonly name?: string;
-  readonly hue?: number;
+  readonly colour?: string;
 }
 
-/** Renames a category or changes its hue; only the fields given change. */
+/** Renames a category or changes its colour; only the fields given change. */
 export function useUpdateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -118,9 +118,9 @@ export interface AssignmentOutcome {
  * bookings were saved and which failure came first; a session-ending reason is
  * thrown at once instead, so the session handling takes over. Spending and the
  * transactions are read again either way, because some requests may have gone
- * through.
+ * through. `onSaved` gets each group with its saved bookings before those reads.
  */
-export function useAssignCategory() {
+export function useAssignCategory(onSaved?: (saved: readonly Assignment[]) => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (groups: readonly Assignment[]): Promise<AssignmentOutcome> => {
@@ -142,6 +142,10 @@ export function useAssignCategory() {
       }
       return { saved: savedBookings.length, failed, savedBookings, error };
     },
-    onSettled: () => readAgain(queryClient, [...movedQueryRoots, categorySortingQueryKey]),
+    onSettled: (outcome, _error, groups) => {
+      const saved = new Set(outcome?.savedBookings);
+      onSaved?.(groups.map((group) => ({ ...group, bookings: group.bookings.filter((id) => saved.has(id)) })));
+      return readAgain(queryClient, [...movedQueryRoots, categorySortingQueryKey]);
+    },
   });
 }
