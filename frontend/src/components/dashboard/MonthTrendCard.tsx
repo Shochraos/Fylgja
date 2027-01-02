@@ -205,7 +205,7 @@ function TrendBody({ cash, trend, today, options, overview, projection, step }: 
         cash={drawn}
         today={isCurrent ? today : null}
         compare={options.showPreviousMonth}
-        shadeWeekends={options.shadeWeekends}
+        shadeWeekends
         previousLabel={monthName(shiftMonth(cash.month, -1), locale)}
         label={label}
         projection={isCurrent && projection?.state === 'ready' ? chartProjection(drawn, projection, today) : null}

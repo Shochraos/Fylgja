@@ -7,6 +7,7 @@ import {
   type ForecastUpcomingResponse,
   fixtureBookingAccounts,
   fixtureCashBalance,
+  fixtureCreditCardOverview,
   fixtureEmptyCashBalance,
   fixtureFlatCashBalance,
   fixtureForecastDays,
@@ -74,7 +75,6 @@ function dashboardViews(changes: Partial<DashboardViewOptions> = {}): MockApi {
     trendAccounts: null,
     showProjection: true,
     showPreviousMonth: false,
-    shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
@@ -90,12 +90,12 @@ function dashboardViews(changes: Partial<DashboardViewOptions> = {}): MockApi {
   };
 }
 
-/** The fixture overview with the net worth `total`. */
+/** The fixture overview with a credit card and the net worth `total`. */
 function overviewWith(total: string): OverviewResponse {
-  const [first] = fixtureOverview.netWorth.totals;
+  const [first] = fixtureCreditCardOverview.netWorth.totals;
   if (first === undefined) throw new Error('The fixture overview has a total.');
   const totals = [{ ...first, total: { amountMinor: total, currency: 'EUR' } }];
-  return { ...fixtureOverview, netWorth: { ...fixtureOverview.netWorth, totals } };
+  return { ...fixtureCreditCardOverview, netWorth: { ...fixtureCreditCardOverview.netWorth, totals } };
 }
 
 const defaultCash = (month: string): CashBalanceResponse => fixtureCashBalance(month, today);

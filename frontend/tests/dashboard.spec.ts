@@ -114,19 +114,19 @@ test('two option changes before the page renders again keep both', async ({ page
 
   const settings = page.getByRole('complementary', { name: 'Page settings' });
   const compare = settings.getByRole('switch', { name: 'Compare with last month', exact: true });
-  const weekends = settings.getByRole('switch', { name: 'Shade weekends', exact: true });
-  await expect(weekends).toBeChecked();
+  const projection = settings.getByRole('switch', { name: 'Show projection', exact: true });
+  await expect(projection).toBeChecked();
   // Both clicks run in one task, so the page cannot render between them.
-  const second = await weekends.elementHandle();
+  const second = await projection.elementHandle();
   await compare.evaluate((first, other) => {
     (first as HTMLElement).click();
     (other as HTMLElement | null)?.click();
   }, second);
 
   await expect.poll(() => mocked.writes.length).toBe(2);
-  expect(mocked.writes.at(-1)?.body).toMatchObject({ showPreviousMonth: true, shadeWeekends: false });
+  expect(mocked.writes.at(-1)?.body).toMatchObject({ showPreviousMonth: true, showProjection: false });
   await expect(compare).toBeChecked();
-  await expect(weekends).not.toBeChecked();
+  await expect(projection).not.toBeChecked();
 });
 
 // Tuesday 15 December 2026, 11:00 in Berlin.
@@ -145,7 +145,6 @@ const dashboardOptions = (changes: Partial<DashboardViewOptions> = {}): ViewOpti
     trendAccounts: null,
     showProjection: true,
     showPreviousMonth: false,
-    shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
@@ -607,7 +606,7 @@ test.describe('month trend', () => {
     await expect.poll(() => mocked.writes.map(({ body }) => (body as { showPreviousMonth?: boolean }).showPreviousMonth)).toEqual([true]);
   });
 
-  test('compare and weekend switches change the chart', async ({ page }) => {
+  test('the compare switch changes the chart, and weekends are always shaded', async ({ page }) => {
     let options = dashboardOptions({ showPreviousMonth: true });
     await mockApi(page, {
       'GET /api/cash-balance': cashBalance().handler,
@@ -621,11 +620,11 @@ test.describe('month trend', () => {
     await expect(card.locator('[data-marker="weekend"]').first()).toBeAttached();
     await expect(card.locator('[data-marker="today"]').first()).toBeAttached();
 
-    options = dashboardOptions({ showPreviousMonth: false, shadeWeekends: false });
+    options = dashboardOptions({ showPreviousMonth: false });
     await page.reload();
     await expect(card.locator('[data-series="balance"]').first()).toBeAttached();
     await expect(card.locator('[data-series="previous"]')).toHaveCount(0);
-    await expect(card.locator('[data-marker="weekend"]')).toHaveCount(0);
+    await expect(card.locator('[data-marker="weekend"]').first()).toBeAttached();
   });
 
   test('the projection runs dashed from today to the month end with the projected low and the next income', async ({ page }) => {

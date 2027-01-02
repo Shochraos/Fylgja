@@ -19,7 +19,6 @@ const dashboardSchema = z.strictObject({
   trendAccounts,
   showProjection: z.boolean(),
   showPreviousMonth: z.boolean(),
-  shadeWeekends: z.boolean(),
   countInvestments: z.boolean(),
   subtractCreditCards: z.boolean(),
   history,
@@ -65,7 +64,6 @@ const defaults: { [P in ViewPage]: () => ViewOptions<P> } = {
     trendAccounts: null,
     showProjection: true,
     showPreviousMonth: false,
-    shadeWeekends: true,
     countInvestments: true,
     subtractCreditCards: true,
     history: '12m',
@@ -110,7 +108,6 @@ function readDashboard(stored: StoredFields, readable: ReadonlySet<string>, item
     // Fylgja 1.0 stored the comparison as `compareLastMonth`, on by default, and the reader ignores that field, so
     // everyone starts with the comparison off.
     showPreviousMonth: fieldOf(z.boolean(), stored, 'showPreviousMonth', fallback.showPreviousMonth),
-    shadeWeekends: fieldOf(z.boolean(), stored, 'shadeWeekends', fallback.shadeWeekends),
     countInvestments: fieldOf(z.boolean(), stored, 'countInvestments', fallback.countInvestments),
     subtractCreditCards: fieldOf(z.boolean(), stored, 'subtractCreditCards', fallback.subtractCreditCards),
     history: fieldOf(history, stored, 'history', fallback.history),

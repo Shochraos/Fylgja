@@ -21980,9 +21980,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22015,7 +22012,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",
@@ -22461,9 +22457,6 @@
                       "panelOpen": {
                         "type": "boolean"
                       },
-                      "shadeWeekends": {
-                        "type": "boolean"
-                      },
                       "showPreviousMonth": {
                         "type": "boolean"
                       },
@@ -22495,7 +22488,6 @@
                       "trendAccounts",
                       "showProjection",
                       "showPreviousMonth",
-                      "shadeWeekends",
                       "countInvestments",
                       "subtractCreditCards",
                       "history",
@@ -22864,9 +22856,6 @@
                             "panelOpen": {
                               "type": "boolean"
                             },
-                            "shadeWeekends": {
-                              "type": "boolean"
-                            },
                             "showPreviousMonth": {
                               "type": "boolean"
                             },
@@ -22899,7 +22888,6 @@
                             "trendAccounts",
                             "showProjection",
                             "showPreviousMonth",
-                            "shadeWeekends",
                             "countInvestments",
                             "subtractCreditCards",
                             "history",

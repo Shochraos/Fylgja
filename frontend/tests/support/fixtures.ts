@@ -481,6 +481,31 @@ export const fixtureOverview: OverviewResponse = {
   },
 };
 
+/** A credit card account of the fixture login, without a balance yet. */
+export const fixtureCreditCard: Extract<OverviewBankGroup['items'][number], { kind: 'account' }> = {
+  ...owned,
+  kind: 'account',
+  id: 'f8a9b0c1-2d3e-4f4a-8b5c-6d7e8f9a0b1c',
+  accountKind: 'creditCard',
+  displayName: 'Alpha Credit Card',
+  iban: 'DE44500105175407324931',
+  currency: 'EUR',
+  counted: true,
+  balance: null,
+  afterPending: null,
+  monthChange: null,
+  through: null,
+  coveredFrom: null,
+  synced: true,
+  lastCompleteSync: null,
+};
+
+/** The fixture overview with the credit card in the login's group. */
+export const fixtureCreditCardOverview: OverviewResponse = {
+  ...fixtureOverview,
+  banks: fixtureOverview.banks.map((group, index) => (index === 0 ? { ...group, items: [...group.items, fixtureCreditCard] } : group)),
+};
+
 /** No bank group, no manual account and nothing shared: the dashboard's first run. */
 export const fixtureEmptyOverview: OverviewResponse = {
   banks: [],

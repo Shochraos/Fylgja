@@ -6,8 +6,11 @@ import {
   type CashBalanceResponse,
   fixtureCashBalance,
   fixtureCodeGroup,
+  fixtureCreditCard,
+  fixtureCreditCardOverview,
   fixtureEmptyCashBalance,
   fixtureLoginGroup,
+  fixtureManualGroup,
   fixtureMe,
   fixtureOverview,
   fixtureSharedGroup,
@@ -26,7 +29,6 @@ const defaults: DashboardViewOptions = {
   trendAccounts: null,
   showProjection: true,
   showPreviousMonth: false,
-  shadeWeekends: true,
   countInvestments: true,
   subtractCreditCards: true,
   history: '12m',
@@ -102,7 +104,7 @@ async function openDashboard(page: Page) {
 
 test('each control saves the whole options object', async ({ page }) => {
   const stored = storedOptions(defaults);
-  const api = await mockApi(page, stored.handlers);
+  const api = await mockApi(page, { ...stored.handlers, 'GET /api/overview': () => ok(fixtureCreditCardOverview) });
   await openDashboard(page);
 
   const expected: DashboardViewOptions[] = [];
@@ -116,7 +118,7 @@ test('each control saves the whole options object', async ({ page }) => {
 
   await step({ trendAccounts: [everyday.id, savings.id, joint.id] }, () => account(page, savings.displayName).click());
   await step({ showPreviousMonth: true }, () => toggle(page, 'Compare with last month').click());
-  await step({ shadeWeekends: false }, () => toggle(page, 'Shade weekends').click());
+  await step({ showProjection: false }, () => toggle(page, 'Show projection').click());
   await step({ countInvestments: false }, () => toggle(page, 'Count investments').click());
   await step({ subtractCreditCards: false }, () => toggle(page, 'Subtract credit cards').click());
   await step({ history: '24m' }, async () => {
@@ -138,7 +140,7 @@ test('a panel switch saves the layout as read: null on a page never edited, a st
   const api = await mockApi(page, stored.handlers);
   await openDashboard(page);
 
-  await toggle(page, 'Shade weekends').click();
+  await toggle(page, 'Show projection').click();
   await page.getByRole('button', { name: 'Toggle page settings' }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect.poll(() => api.writes.length).toBe(2);
@@ -149,13 +151,13 @@ test('a panel switch saves the layout as read: null on a page never edited, a st
   await page.reload();
   await expect(page.getByRole('main').getByRole('region', { name: 'Coming up' })).toBeVisible();
   await page.getByRole('button', { name: 'Toggle page settings' }).click();
-  await expect(toggle(page, 'Shade weekends')).toBeChecked();
+  await expect(toggle(page, 'Show projection')).toBeChecked();
   await expect(page.getByRole('main').getByRole('region', { name: 'Recent transactions' })).toHaveCount(0);
-  await toggle(page, 'Shade weekends').click();
+  await toggle(page, 'Show projection').click();
   await expect.poll(() => api.writes.length).toBe(4);
   expect(bodies(api.writes.slice(2))).toEqual([
     { ...defaults, layout, panelOpen: true },
-    { ...defaults, layout, shadeWeekends: false },
+    { ...defaults, layout, showProjection: false },
   ]);
 });
 
@@ -177,18 +179,18 @@ test('two quick changes reach the server in click order', async ({ page }) => {
   await openDashboard(page);
 
   await toggle(page, 'Compare with last month').click();
-  await toggle(page, 'Shade weekends').click();
+  await toggle(page, 'Show projection').click();
   await expect.poll(() => answered, { timeout: 5000 }).toBe(2);
 
   expect(bodies(api.writes)).toEqual([
     { ...defaults, showPreviousMonth: true },
-    { ...defaults, showPreviousMonth: true, shadeWeekends: false },
+    { ...defaults, showPreviousMonth: true, showProjection: false },
   ]);
   expect(answeredOnArrival).toEqual([0, 1]);
   // Let the page handle the last answer, then read its state once.
   await page.waitForTimeout(300);
   expect(await toggle(page, 'Compare with last month').getAttribute('aria-checked')).toBe('true');
-  expect(await toggle(page, 'Shade weekends').getAttribute('aria-checked')).toBe('false');
+  expect(await toggle(page, 'Show projection').getAttribute('aria-checked')).toBe('false');
 });
 
 test('a failed save rolls back to the last confirmed options', async ({ page }) => {
@@ -210,12 +212,12 @@ test('a failed save rolls back to the last confirmed options', async ({ page }) 
   await openDashboard(page);
 
   await toggle(page, 'Compare with last month').click();
-  await toggle(page, 'Shade weekends').click();
-  await expect(toggle(page, 'Shade weekends')).not.toBeChecked();
+  await toggle(page, 'Show projection').click();
+  await expect(toggle(page, 'Show projection')).not.toBeChecked();
   await expect.poll(() => calls, { timeout: 5000 }).toBe(2);
 
   await expect(toggle(page, 'Compare with last month')).not.toBeChecked();
-  await expect(toggle(page, 'Shade weekends')).toBeChecked();
+  await expect(toggle(page, 'Show projection')).toBeChecked();
 });
 
 test("the trend list shows the trend's currency only, and every account while it has none", async ({ page }) => {
@@ -251,8 +253,8 @@ test("the trend list shows the trend's currency only, and every account while it
 
   await account(page, dollars.displayName).click();
   await expect.poll(() => bodies(api.writes)).toEqual([{ ...defaults, trendAccounts: [dollars.id] }]);
-  await expect(trendList(page).getByRole('checkbox')).toHaveCount(1);
-  await expect(account(page, dollars.displayName)).toBeChecked();
+  // The only account in dollars is in the trend, so the list has nothing left to choose.
+  await expect(trendList(page)).toHaveCount(0);
 });
 
 test('default checking accounts in two currencies list every account, and one click recovers the trend', async ({ page }) => {
@@ -277,9 +279,135 @@ test('default checking accounts in two currencies list every account, and one cl
 
   await account(page, dollars.displayName).click();
   await expect.poll(() => bodies(api.writes)).toEqual([{ ...defaults, trendAccounts: [dollars.id] }]);
-  await expect(account(page, dollars.displayName)).toBeChecked();
+  await expect(trendList(page)).toHaveCount(0);
   await expect(failure).toHaveCount(0);
   await expect(trendCard.getByRole('img', { name: /^Cash balance in / })).toBeVisible();
+});
+
+test('each net worth switch shows only to a user who owns an account it counts', async ({ page }) => {
+  const investments = toggle(page, 'Count investments');
+  const creditCards = toggle(page, 'Subtract credit cards');
+  const [broker, savingsBox] = fixtureManualGroup.items;
+  if (broker === undefined || savingsBox === undefined) throw new Error('The fixture manual bank has two accounts.');
+  const depot = loginGroup.items.find((item) => item.kind === 'depot');
+  if (depot === undefined) throw new Error('The fixture login has a depot.');
+  const [sharedAccount] = fixtureSharedGroup.items;
+  if (sharedAccount === undefined) throw new Error('The fixture share has an account.');
+  const { sharedBy } = sharedAccount;
+  const viewed = { role: 'viewer', sharedBy } as const;
+  const plain: OverviewResponse = {
+    ...fixtureOverview,
+    banks: [{ ...loginGroup, items: [everyday, savings] }],
+    manual: [{ ...fixtureManualGroup, items: [savingsBox] }],
+  };
+  const sharing = (...items: OverviewResponse['shared'][number]['items']): OverviewResponse => ({
+    ...plain,
+    shared: [{ ...fixtureSharedGroup, items }],
+  });
+  const manualCard = { ...savingsBox, accountKind: 'creditCard' } as const;
+
+  let overview = plain;
+  await mockApi(page, { 'GET /api/overview': () => ok(overview) });
+  for (const { name, shown, offered } of [
+    { name: 'neither kind', shown: plain, offered: [false, false] },
+    {
+      name: 'only viewed items',
+      shown: sharing({ ...depot, ...viewed }, { ...broker, ...viewed }, { ...fixtureCreditCard, ...viewed }),
+      offered: [false, false],
+    },
+    { name: 'a depot', shown: { ...plain, banks: [{ ...loginGroup, items: [everyday, depot] }] }, offered: [true, false] },
+    { name: 'a manual securities account', shown: { ...plain, manual: [fixtureManualGroup] }, offered: [true, false] },
+    {
+      name: 'a credit card',
+      shown: { ...plain, banks: [{ ...loginGroup, items: [everyday, fixtureCreditCard] }] },
+      offered: [false, true],
+    },
+    { name: 'a manual credit card', shown: { ...plain, manual: [{ ...fixtureManualGroup, items: [manualCard] }] }, offered: [false, true] },
+    {
+      name: 'shared items the user owns',
+      shown: sharing({ ...depot, sharedBy }, { ...fixtureCreditCard, sharedBy }),
+      offered: [true, true],
+    },
+  ] satisfies { name: string; shown: OverviewResponse; offered: [boolean, boolean] }[]) {
+    await test.step(name, async () => {
+      overview = shown;
+      await openDashboard(page);
+      await expect(investments).toHaveCount(offered[0] ? 1 : 0);
+      await expect(creditCards).toHaveCount(offered[1] ? 1 : 0);
+    });
+  }
+});
+
+test('the net worth switches wait for the overview, and a failed read of the changed option keeps them', async ({ page }) => {
+  const stored = storedOptions(defaults);
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await mockApi(page, {
+    ...stored.handlers,
+    'GET /api/overview': async ({ query }) => {
+      await held;
+      return query.investments === 'false' ? { status: 500, json: { error: 'internalError' } } : ok(fixtureCreditCardOverview);
+    },
+  });
+  await page.goto('/');
+  await expect(toggle(page, 'Show projection')).toBeVisible();
+  await expect(toggle(page, 'Count investments')).toHaveCount(0);
+  await expect(toggle(page, 'Subtract credit cards')).toHaveCount(0);
+  release();
+  await toggle(page, 'Count investments').click();
+
+  const main = page.getByRole('main');
+  await expect(main.getByRole('alert').filter({ hasText: 'Dashboard could not be loaded' })).toBeVisible({ timeout: 15_000 });
+  await expect(toggle(page, 'Subtract credit cards')).toBeVisible();
+  await toggle(page, 'Count investments').click();
+  await expect(main.getByRole('region', { name: 'Net worth', exact: true })).toBeVisible();
+});
+
+test('the list of trend accounts goes while its single account is in the trend', async ({ page }) => {
+  const single: OverviewResponse = { ...fixtureOverview, banks: [{ ...loginGroup, items: [everyday] }], shared: [] };
+  const stored = storedOptions({ ...defaults, trendAccounts: [everyday.id] });
+  let overview = single;
+  await mockApi(page, {
+    ...stored.handlers,
+    'GET /api/overview': () => ok(overview),
+    'GET /api/cash-balance': ({ query }) =>
+      ok(
+        query.accounts === undefined && overview !== single
+          ? fixtureEmptyCashBalance('2026-12', null)
+          : fixtureCashBalance(query.month ?? ''),
+      ),
+  });
+  await page.goto('/');
+  await expect(page.getByRole('main').getByRole('region', { name: 'Net worth', exact: true })).toBeVisible();
+  await expect(toggle(page, 'Show projection')).toBeVisible();
+  await expect(panel(page).getByRole('status')).toHaveCount(0);
+  await expect(trendList(page)).toHaveCount(0);
+
+  // A savings account alone is not in the default trend, so its box stays to put it there.
+  overview = { ...single, banks: [{ ...loginGroup, items: [savings] }] };
+  stored.store.options = defaults;
+  await page.reload();
+  await expect(account(page, savings.displayName)).toBeEnabled();
+  await expect(account(page, savings.displayName)).not.toBeChecked();
+});
+
+test('a hidden switch keeps its stored value when another option is saved', async ({ page }) => {
+  const initial: DashboardViewOptions = { ...defaults, countInvestments: false, subtractCreditCards: false, trendAccounts: [everyday.id] };
+  const stored = storedOptions(initial);
+  const api = await mockApi(page, {
+    ...stored.handlers,
+    'GET /api/overview': () => ok({ ...fixtureOverview, banks: [{ ...loginGroup, items: [everyday] }], manual: [], shared: [] }),
+  });
+  await page.goto('/');
+  await expect(page.getByRole('main').getByRole('region', { name: 'Net worth', exact: true })).toBeVisible();
+  await expect(panel(page).getByRole('status')).toHaveCount(0);
+  await expect(panel(page).getByRole('switch')).toHaveCount(2);
+  await expect(panel(page).getByRole('checkbox')).toHaveCount(0);
+
+  await toggle(page, 'Compare with last month').click();
+  await expect.poll(() => bodies(api.writes)).toEqual([{ ...initial, showPreviousMonth: true }]);
 });
 
 test('the last checked account cannot be unchecked', async ({ page }) => {
@@ -337,7 +465,13 @@ test('Reset this page sends DELETE and shows the defaults', async ({ page }) => 
 });
 
 test('a change while Reset this page runs is ignored, and the panel toggle saves after it', async ({ page }) => {
-  const stored = storedOptions({ ...defaults, trendAccounts: [savings.id], showPreviousMonth: true, shadeWeekends: false, history: '24m' });
+  const stored = storedOptions({
+    ...defaults,
+    trendAccounts: [savings.id],
+    showPreviousMonth: true,
+    showProjection: false,
+    history: '24m',
+  });
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -351,14 +485,14 @@ test('a change while Reset this page runs is ignored, and the panel toggle saves
     },
   });
   await openDashboard(page);
-  await expect(toggle(page, 'Shade weekends')).not.toBeChecked();
+  await expect(toggle(page, 'Show projection')).not.toBeChecked();
 
   // Reset, then a switch in the same task: the page cannot render the reset between the two clicks.
-  const weekends = await toggle(page, 'Shade weekends').elementHandle();
+  const other = await toggle(page, 'Show projection').elementHandle();
   await resetButton(page).evaluate((reset, other) => {
     (reset as HTMLElement).click();
     (other as HTMLElement | null)?.click();
-  }, weekends);
+  }, other);
   // While the reset runs, every panel control is inactive; the header's panel toggle is not.
   await expect(resetButton(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(toggle(page, 'Compare with last month')).toBeDisabled();
@@ -455,7 +589,7 @@ test("the panel toggle saves panelOpen with the panel's changes", async ({ page 
   const api = await mockApi(page, stored.handlers);
   await openDashboard(page);
 
-  await toggle(page, 'Shade weekends').click();
+  await toggle(page, 'Show projection').click();
   await expect.poll(() => api.writes.length).toBe(1);
   await page.getByRole('button', { name: 'Toggle page settings' }).click();
   await expect(panel(page)).toHaveCount(0);
@@ -463,8 +597,8 @@ test("the panel toggle saves panelOpen with the panel's changes", async ({ page 
   await expect
     .poll(() => bodies(api.writes))
     .toEqual([
-      { ...defaults, shadeWeekends: false },
-      { ...defaults, shadeWeekends: false, panelOpen: false },
+      { ...defaults, showProjection: false },
+      { ...defaults, showProjection: false, panelOpen: false },
     ]);
 });
 

@@ -222,7 +222,7 @@ describe.skipIf(!databaseAvailable)('runs of the balance model', () => {
     };
 
     expect(await askedBalance(() => request(user))).toBe(100n);
-    expect(await askedBalance(show({ shadeWeekends: false }))).toBeUndefined();
+    expect(await askedBalance(show({ showPreviousMonth: true }))).toBeUndefined();
     expect(await askedBalance(show({ trendAccounts: [savings, checking] }))).toBe(7_100n);
     expect(await cashOf(user, `?accounts=${checking},${savings}`)).toMatchObject({ method: 'model' });
     expect(await cashOf(user)).toEqual({ method: 'rules', reason: 'none' });

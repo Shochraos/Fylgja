@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { LayoutPanelSection } from '@/components/layout/LayoutPanelSection';
 import { PagePanelSection } from '@/components/shell/PagePanel';
 import { ErrorAlert } from '@/components/states/ErrorAlert';
@@ -12,8 +12,9 @@ import { reasonOf } from '@/lib/api-errors';
 import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
 import { useCashBalance, useOverview } from '@/lib/dashboard-reads';
+import { type NetWorthSwitches, netWorthSwitches } from '@/lib/net-worth-switches';
 import { useShownAmount } from '@/lib/shown-amount';
-import { type BankAccount, isFixedChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
+import { type BankAccount, isFixedChoice, isOnlyChoice, toggledTrendAccounts, trendChoice } from '@/lib/trend-account-choice';
 import { type DashboardViewOptions, useViewOptions, type ViewOptionsControl } from '@/lib/view-options';
 
 // The dashboard's page settings: the layout's edit mode, which accounts the
@@ -65,26 +66,9 @@ export function DashboardPanel() {
           inactive={inactive}
           onChange={(on) => change({ showPreviousMonth: on })}
         />
-        <OptionSwitch
-          label="Shade weekends"
-          checked={options.shadeWeekends}
-          inactive={inactive}
-          onChange={(on) => change({ shadeWeekends: on })}
-        />
       </PagePanelSection>
       <PagePanelSection title="Net worth">
-        <OptionSwitch
-          label="Count investments"
-          checked={options.countInvestments}
-          inactive={inactive}
-          onChange={(on) => change({ countInvestments: on })}
-        />
-        <OptionSwitch
-          label="Subtract credit cards"
-          checked={options.subtractCreditCards}
-          inactive={inactive}
-          onChange={(on) => change({ subtractCreditCards: on })}
-        />
+        <CountedItems options={options} change={change} inactive={inactive} />
         <HistorySelect history={options.history} change={change} inactive={inactive} />
         <Button type="button" variant="outline" size="sm" className="self-start" aria-disabled={inactive} onClick={view.reset}>
           Reset this page
@@ -126,6 +110,43 @@ export function OptionSwitch({ label, description, checked, inactive, onChange }
         onCheckedChange={onChange}
       />
     </Field>
+  );
+}
+
+interface CountedItemsProps {
+  readonly options: DashboardViewOptions;
+  readonly change: Change;
+  /** A reset runs: no switch can change. */
+  readonly inactive: boolean;
+}
+
+/** What the net worth counts: each switch only for a user it changes something for, none before the overview answers. */
+function CountedItems({ options, change, inactive }: CountedItemsProps) {
+  const overview = useOverview({ investments: options.countInvestments, liabilities: options.subtractCreditCards });
+  const offered = overview.data === undefined ? undefined : netWorthSwitches(overview.data);
+  // A failed read leaves the switches of the last answer, so the user can take back the change that led to it.
+  const [shown, setShown] = useState<NetWorthSwitches>({ investments: false, creditCards: false });
+  if (offered !== undefined && (offered.investments !== shown.investments || offered.creditCards !== shown.creditCards)) setShown(offered);
+
+  return (
+    <>
+      {shown.investments ? (
+        <OptionSwitch
+          label="Count investments"
+          checked={options.countInvestments}
+          inactive={inactive}
+          onChange={(on) => change({ countInvestments: on })}
+        />
+      ) : null}
+      {shown.creditCards ? (
+        <OptionSwitch
+          label="Subtract credit cards"
+          checked={options.subtractCreditCards}
+          inactive={inactive}
+          onChange={(on) => change({ subtractCreditCards: on })}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -191,6 +212,7 @@ function TrendAccounts({ options, change, inactive }: TrendAccountsProps) {
   }
   // A kept answer belongs to the choice before this one and says nothing about this one's currency.
   const choice = trendChoice(overview.data, options.trendAccounts, cash.isPlaceholderData ? undefined : cash.data?.currency);
+  if (isOnlyChoice(choice)) return null;
   const toggle = (id: string, on: boolean) => change({ trendAccounts: toggledTrendAccounts(choice, id, on) });
 
   return (
