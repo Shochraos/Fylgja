@@ -68,6 +68,8 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
   const accounts = spendingAccounts(ownedBankAccounts(overview));
   const owns = accounts.counted.length > 0;
   const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
+  // Kept here, so that the view stays while another period loads.
+  const [view, setView] = useState<View>('flow');
   const range = periodRange(choice, today);
   const { figures, currency, currencies, period, description, error, retry } = usePeriodSpending({
     accounts,
@@ -114,7 +116,17 @@ export function SpendingCharts({ overview, options, choice, onChoiceChange, toda
         {!owns ? (
           <NoOwnAccounts />
         ) : figures !== undefined ? (
-          <Spending {...figures} period={period} options={options} range={range} accounts={accounts} today={today} step={step} />
+          <Spending
+            {...figures}
+            view={view}
+            onViewChange={setView}
+            period={period}
+            options={options}
+            range={range}
+            accounts={accounts}
+            today={today}
+            step={step}
+          />
         ) : error !== null ? (
           <ErrorAlert title={failureTitle} message={messageFor(reasonOf(error))} onRetry={retry} />
         ) : (
@@ -136,6 +148,8 @@ function Loading() {
 }
 
 interface SpendingProps {
+  readonly view: View;
+  readonly onViewChange: (view: View) => void;
   /** The period's figures in one currency; `null` when there is no currency to show. */
   readonly shape: SpendingShape | null;
   /** The period's uncategorised inflow in the shape's currency, which Flow adds to the income. */
@@ -157,8 +171,20 @@ interface SpendingProps {
  * The period's figures in one currency, or why there are none. A period with income but no spending keeps
  * the views: Flow draws it, Ranking lists the income categories, and the others say nothing was spent.
  */
-function Spending({ shape, income, transfers, period, categories, options, range, accounts, today, step }: SpendingProps) {
-  const [view, setView] = useState<View>('flow');
+function Spending({
+  view,
+  onViewChange,
+  shape,
+  income,
+  transfers,
+  period,
+  categories,
+  options,
+  range,
+  accounts,
+  today,
+  step,
+}: SpendingProps) {
   const covered = coverage(accounts.counted, range, today);
 
   if (shape === null || (shape.slices.length === 0 && shape.income.length === 0 && income.length === 0))
@@ -174,7 +200,7 @@ function Spending({ shape, income, transfers, period, categories, options, range
         coverage={view === 'flow' ? coverage([...accounts.counted, ...accounts.savings], range, today) : covered}
         today={today}
       />
-      <Tabs value={view} onValueChange={(next) => setView(next as View)} className="set-height:grow">
+      <Tabs value={view} onValueChange={(next) => onViewChange(next as View)} className="set-height:grow">
         <TabsList aria-label="Chart type" className="w-full @2xl/card:w-fit">
           {views.map(({ value, label, icon: Icon }) => (
             <TabsTrigger key={value} value={value}>

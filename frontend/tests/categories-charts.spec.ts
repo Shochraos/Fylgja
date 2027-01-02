@@ -233,14 +233,15 @@ test.describe('spending charts', () => {
     await expect(income.getByText(signedEuros(5000n), { exact: true })).toHaveClass(/text-positive/);
   });
 
-  test('another period changes the label and the figures', async ({ page }) => {
-    await openPage(page);
+  test('another period changes the label and the figures, and keeps the chosen view', async ({ page }) => {
+    await openShare(page);
     const card = chartsCard(page);
     await expect(spentLine(card, euros(novemberSpent), '2026-11-01', today)).toBeVisible();
 
     await card.getByRole('combobox', { name: 'Period' }).click();
     await page.getByRole('option', { name: 'October 2026' }).click();
     await expect(spentLine(card, euros(spentOf(totalsOf('2026-10-01', '2026-10-31'))), '2026-10-01', '2026-10-31')).toBeVisible();
+    await expect(card.getByRole('tab', { name: 'Share' })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a custom range takes at most 366 days', async ({ page }) => {
