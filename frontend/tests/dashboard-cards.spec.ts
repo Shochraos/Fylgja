@@ -4,6 +4,7 @@ import type { DashboardViewOptions, ViewPage } from '../src/lib/view-options';
 import {
   type DepotHolding,
   type DepotLatestResponse,
+  fixtureBookingAccounts,
   fixtureCategories,
   fixtureDepotId,
   fixtureDepotLatest,
@@ -766,6 +767,27 @@ test.describe('Spending this month', () => {
     await card.getByRole('link', { name: 'Categories' }).click();
     await expect(chartsPage(page).getByRole('listitem').filter({ hasText: 'Subscriptions' })).toHaveCount(1);
     expect(await legend(chartsPage(page))).toEqual(shown);
+  });
+
+  test('this card and the Category card count every owned account but the savings accounts', async ({ page }) => {
+    const housing = fixtureCategories.categories.find(({ name }) => name === 'Housing')?.id ?? '';
+    const asked: (string | undefined)[] = [];
+    const api = categoryApi({ today }).handlers;
+    const recorded =
+      (path: string): MockApi[string] =>
+      (request) => {
+        asked.push(request.query.accounts);
+        return api[path]?.(request) ?? failed;
+      };
+    await openDashboard(page, layoutWith(spendingCard(), { id: 'category-1', type: 'category', w: 5, step: 1, category: housing }), {
+      'GET /api/spending': recorded('GET /api/spending'),
+      'GET /api/spending/monthly': recorded('GET /api/spending/monthly'),
+    });
+    await expect(region(page, title).getByRole('listitem').first()).toBeVisible();
+    await expect(region(page, 'Housing').getByRole('img')).toBeVisible();
+    const [everyday, , joint] = fixtureBookingAccounts;
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(asked)).toEqual(new Set([`${everyday?.id},${joint?.id}`]));
   });
 
   test('each size step draws a larger donut, as on the Categories page', async ({ page }) => {

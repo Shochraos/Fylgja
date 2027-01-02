@@ -1,15 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
 import { transactionsPageQuery } from '../src/lib/category-reads';
+import { askedAccounts, spendingAccounts } from '../src/lib/spending-accounts';
 import { coverage, monthCoverage, type OverviewAccount } from '../src/lib/spending-coverage';
+import { type FlowNode, shapeFlow } from '../src/lib/spending-flow';
 import { coverageText, dayText, rangeText } from '../src/lib/spending-labels';
 import { isReadableRange, overTimeMonths, type PeriodChoice, periodRange, recentMonths } from '../src/lib/spending-periods';
 import { chooseCurrency, type ShapeOptions, type SpendingTotal, shapeSpending, spendingCurrencies } from '../src/lib/spending-shape';
 import { type CategoriesResponse, fixtureCodeGroup } from './support/fixtures';
 
 // The Categories page's rules without a page: periods, sync coverage, the
-// shaping of spending totals into chart slices, the table's query and the
-// category reasons. The hue rules are in category-hue.spec.ts.
+// shaping of spending totals into chart slices and into Flow, the table's query
+// and the category reasons. The hue rules are in category-hue.spec.ts.
 
 test.describe('periods', () => {
   const month = (value: string): PeriodChoice => ({ kind: 'month', month: value });
@@ -264,6 +266,159 @@ test.describe('shaping', () => {
     expect(chf.currency).toBe('CHF');
     expect(chf.totalMinor).toBe(10000n);
     expect(chf.slices.map(({ key }) => key)).toEqual(['housing', 'books']);
+  });
+});
+
+test.describe('flow', () => {
+  const [base] = fixtureCodeGroup.items;
+  if (base === undefined || base.kind !== 'account') throw new Error('The code group holds one account.');
+  const account = (id: string, displayName: string, accountKind: OverviewAccount['accountKind'] = 'checking'): OverviewAccount => ({
+    ...base,
+    id,
+    displayName,
+    accountKind,
+  });
+  const giro = account('giro', 'Girokonto');
+  const card = account('card', 'Visa', 'creditCard');
+  const unknown = account('unknown', 'Old account', null);
+  const rainy = account('rainy', 'Rainy day', 'savings');
+  const holiday = account('holiday', 'Holiday', 'savings');
+  const categories: CategoriesResponse['categories'] = [{ id: 'food', name: 'Food', hue: 140, builtIn: null }];
+
+  interface Month {
+    readonly owned: readonly OverviewAccount[];
+    readonly income?: bigint;
+    readonly spending?: bigint;
+    /** The transfers' net per account ID, in EUR. */
+    readonly nets?: Readonly<Record<string, bigint>>;
+  }
+
+  const flowOf = ({ owned, income = 0n, spending = 0n, nets = {} }: Month) =>
+    shapeFlow({
+      shape: shapeSpending([{ currency: 'EUR', categoryId: 'food', spentMinor: String(spending), count: 1 }], {
+        currency: 'EUR',
+        groupSmallShares: true,
+        categories,
+      }),
+      income: [
+        { currency: 'EUR', incomeMinor: String(income), count: 1 },
+        { currency: 'USD', incomeMinor: '77700', count: 1 },
+      ],
+      transfers: [
+        ...Object.entries(nets).map(([accountId, net]) => ({ accountId, currency: 'EUR', netMinor: String(net) })),
+        { accountId: 'giro', currency: 'USD', netMinor: '-88800' },
+        { accountId: 'rainy', currency: 'USD', netMinor: '99900' },
+      ],
+      accounts: spendingAccounts(owned),
+      groupSmallShares: true,
+    });
+  const rows = (nodes: readonly FlowNode[]) => nodes.map(({ label, minor }) => `${label} ${minor}`);
+  const sumOf = (nodes: readonly FlowNode[]) => nodes.reduce((sum, { minor }) => sum + minor, 0n);
+
+  test('the counted accounts are all but the savings accounts, or all when there is nothing else', () => {
+    const split = spendingAccounts([giro, rainy, card, unknown, holiday]);
+    expect(split).toEqual({ counted: [giro, card, unknown], savings: [rainy, holiday] });
+    expect(askedAccounts(split)).toEqual(['giro', 'card', 'unknown']);
+    // The API counts every owned account by itself.
+    expect(askedAccounts(spendingAccounts([giro, card]))).toBeNull();
+    expect(spendingAccounts([rainy, holiday])).toEqual({ counted: [rainy, holiday], savings: [] });
+    expect(askedAccounts(spendingAccounts([rainy, holiday]))).toBeNull();
+  });
+
+  const months: readonly (readonly [string, Month, readonly string[], readonly string[]])[] = [
+    [
+      'income above spending',
+      { owned: [giro], income: 900n, spending: 400n },
+      ['Uncategorized 900'],
+      ['Food 400', 'Left on Girokonto 500'],
+    ],
+    [
+      'spending above income',
+      { owned: [giro], income: 100n, spending: 400n },
+      ['Uncategorized 100', 'From Girokonto balance 300'],
+      ['Food 400'],
+    ],
+    ['income equal to spending', { owned: [giro], income: 400n, spending: 400n }, ['Uncategorized 400'], ['Food 400']],
+    [
+      'two counted accounts',
+      { owned: [giro, card, rainy], income: 900n, spending: 400n },
+      ['Uncategorized 900'],
+      ['Food 400', 'Left over 500'],
+    ],
+    ['two counted accounts below zero', { owned: [giro, card], spending: 400n }, ['From balance 400'], ['Food 400']],
+    [
+      'one savings account gives and another takes',
+      { owned: [giro, rainy, holiday], income: 100n, spending: 400n, nets: { giro: 250n, rainy: -300n, holiday: 50n } },
+      ['Uncategorized 100', 'From Rainy day 300', 'From Girokonto balance 50'],
+      ['Food 400', 'To Holiday 50'],
+    ],
+    [
+      'an account the app does not read gives',
+      { owned: [giro, rainy], spending: 400n, nets: { giro: 700n, rainy: -300n } },
+      ['From Rainy day 300', 'From other accounts 400'],
+      ['Food 400', 'Left on Girokonto 300'],
+    ],
+    [
+      'an account the app does not read takes',
+      { owned: [giro, rainy], income: 1000n, nets: { giro: -600n, rainy: 200n } },
+      ['Uncategorized 1000'],
+      ['To Rainy day 200', 'To other accounts 400', 'Left on Girokonto 400'],
+    ],
+    [
+      'only the savings side is in Transfer',
+      { owned: [giro, rainy], spending: 400n, nets: { rainy: -300n } },
+      ['From Rainy day 300', 'From Girokonto balance 400'],
+      ['Food 400', 'To other accounts 300'],
+    ],
+    [
+      'savings accounts largest first, equal amounts in the order of the overview, small ones apart',
+      {
+        owned: [giro, account('a', 'A', 'savings'), account('b', 'B', 'savings'), account('c', 'C', 'savings')],
+        income: 100_000n,
+        spending: 100_000n,
+        nets: { giro: 9n, a: -2n, b: -5n, c: -2n },
+      },
+      ['Uncategorized 100000', 'From B 5', 'From A 2', 'From C 2'],
+      ['Food 100000', 'Left on Girokonto 9'],
+    ],
+    [
+      'only savings accounts',
+      { owned: [rainy, holiday], income: 50n, nets: { rainy: -300n, holiday: 100n } },
+      ['Uncategorized 50', 'From balance 150'],
+      ['To other accounts 200'],
+    ],
+    [
+      'an account that left since the overview was read',
+      { owned: [giro, rainy], income: 50n, nets: { giro: 100n, rainy: -100n, gone: -4000n } },
+      ['Uncategorized 50', 'From Rainy day 100'],
+      ['Left on Girokonto 150'],
+    ],
+  ];
+  for (const [name, month, left, right] of months) {
+    test(name, () => {
+      const flow = flowOf(month);
+      expect(rows(flow.left)).toEqual(left);
+      expect(rows(flow.right)).toEqual(right);
+      expect([sumOf(flow.left), sumOf(flow.right)]).toEqual([flow.middle.minor, flow.middle.minor]);
+    });
+  }
+
+  test('both sides equal Total for every sign of income less spending, savings and other transfers', () => {
+    const signs = [-(2n ** 60n) - 1n, -30n, 0n, 30n, 2n ** 60n + 1n];
+    for (const income of [0n, 40n, 2n ** 60n])
+      for (const spending of [0n, 40n, 2n ** 61n])
+        for (const counted of signs)
+          for (const first of signs)
+            for (const second of signs) {
+              const nets = { giro: counted, rainy: first, holiday: second };
+              const { left, middle, right } = flowOf({ owned: [giro, rainy, holiday], income, spending, nets });
+              const what = `${income} ${spending} ${counted} ${first} ${second}`;
+              expect([sumOf(left), sumOf(right)], what).toEqual([middle.minor, middle.minor]);
+              expect(
+                [...left, ...right].every(({ minor }) => minor > 0n),
+                what,
+              ).toBe(true);
+            }
   });
 });
 

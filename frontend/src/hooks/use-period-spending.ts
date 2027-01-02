@@ -1,15 +1,16 @@
-import { type Category, type UncategorizedIncome, useCategories, useSpending } from '@/lib/category-reads';
+import { type AccountTransfers, type Category, type UncategorizedIncome, useCategories, useSpending } from '@/lib/category-reads';
 import { useLocale } from '@/lib/locale';
 import { useShownAmount } from '@/lib/shown-amount';
-import { coverage, type OverviewAccount } from '@/lib/spending-coverage';
+import { askedAccounts, type SpendingAccounts } from '@/lib/spending-accounts';
+import { coverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import type { PeriodRange } from '@/lib/spending-periods';
 import { chooseCurrency, type SpendingShape, shapeSpending, spendingCurrencies } from '@/lib/spending-shape';
 import type { CategoriesViewOptions } from '@/lib/view-options';
 
 interface PeriodSpendingOptions {
-  /** The user's own bank accounts; without any, nothing is read. */
-  readonly accounts: readonly OverviewAccount[];
+  /** The user's own bank accounts; without any counted one, nothing is read. */
+  readonly accounts: SpendingAccounts;
   readonly range: PeriodRange;
   readonly today: string;
   /** The Categories page's stored options, for the grouping. */
@@ -26,6 +27,8 @@ export interface PeriodSpending {
         readonly shape: SpendingShape | null;
         /** The period's uncategorised inflow. */
         readonly income: readonly UncategorizedIncome[];
+        /** The period's transfers on every owned account. */
+        readonly transfers: readonly AccountTransfers[];
         readonly categories: readonly Category[];
       }
     | undefined;
@@ -45,11 +48,11 @@ export interface PeriodSpending {
   readonly retry: () => void;
 }
 
-/** What the user's own accounts spent in a period, by category and in one currency. */
+/** What the counted accounts spent in a period, by category and in one currency. */
 export function usePeriodSpending({ accounts, range, today, options, currency: chosen }: PeriodSpendingOptions): PeriodSpending {
   const locale = useLocale();
   const shown = useShownAmount();
-  const spending = useSpending(range, { enabled: accounts.length > 0 });
+  const spending = useSpending(range, { accounts: askedAccounts(accounts), enabled: accounts.counted.length > 0 });
   const categories = useCategories();
 
   const totals = spending.data?.totals ?? [];
@@ -69,7 +72,7 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
       ? null
       : shape.slices.length > 0
         ? `${shown(shape.totalMinor.toString(), shape.currency)} spent ${period}`
-        : shape.income.length > 0 && coverage(accounts, range, today).state !== 'partial'
+        : shape.income.length > 0 && coverage(accounts.counted, range, today).state !== 'partial'
           ? `Nothing spent ${period}`
           : null;
 
@@ -77,7 +80,7 @@ export function usePeriodSpending({ accounts, range, today, options, currency: c
     figures:
       spending.data === undefined || categories.data === undefined
         ? undefined
-        : { shape, income: spending.data.uncategorizedIncome, categories: categories.data.categories },
+        : { shape, income: spending.data.uncategorizedIncome, transfers: spending.data.transfers, categories: categories.data.categories },
     currency,
     currencies,
     period,

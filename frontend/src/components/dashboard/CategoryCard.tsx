@@ -17,6 +17,7 @@ import { type Category, type MonthlySpending, useCategories, useMonthlySpending 
 import type { Overview } from '@/lib/dashboard-reads';
 import { useLocale } from '@/lib/locale';
 import { type BankAccount, ownedBankAccounts } from '@/lib/owned-bank-accounts';
+import { askedAccounts, spendingAccounts } from '@/lib/spending-accounts';
 import { coverage, monthCoverage } from '@/lib/spending-coverage';
 import { rangeText } from '@/lib/spending-labels';
 import { overTimeMonths, type PeriodRange, periodRange } from '@/lib/spending-periods';
@@ -41,7 +42,8 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
   const headingId = useId();
   const today = todayInBerlin();
   const range = periodRange({ kind: 'month', month: today.slice(0, 7) }, today);
-  const monthly = useMonthlySpending(overTimeMonths(range));
+  const accounts = spendingAccounts(ownedBankAccounts(overview));
+  const monthly = useMonthlySpending(overTimeMonths(range), askedAccounts(accounts));
   const categories = useCategories();
   const reads = [monthly, categories];
   const failed = reads.find((read) => read.isError);
@@ -76,7 +78,7 @@ export function CategoryCard({ category, overview, step }: CategoryCardProps) {
             category={category}
             monthly={monthly.data}
             range={range}
-            accounts={ownedBankAccounts(overview)}
+            accounts={accounts.counted}
             today={today}
             heightClassName={heightClassName}
           />

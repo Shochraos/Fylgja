@@ -81,7 +81,7 @@ function textPairs(): Pair[] {
     pairs.push([`foreground on planned chip on ${name}`, solid('foreground'), over(surface, 'chart-5', 0.15)]);
   }
   for (const hue of sampledHues) pairs.push([`foreground on hue ${hue} tile`, solid('foreground'), overHue(card, hue, 0.15)]);
-  // A Flow label's amount (muted) over its band: Uncategorized, Other and Pending muted, Saved, From savings, the hues.
+  // A Flow label's amount (muted) over its band: Uncategorized, Other and the transfers muted, what was left over, the balance, the hues.
   for (const alpha of flowBandAlphas) {
     for (const token of ['muted-foreground', 'positive', 'negative']) {
       pairs.push([`muted-foreground on ${token} flow band at ${alpha}`, solid('muted-foreground'), over(card, token, alpha)]);

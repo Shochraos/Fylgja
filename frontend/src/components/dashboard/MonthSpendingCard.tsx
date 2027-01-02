@@ -17,6 +17,7 @@ import { messageFor } from '@/lib/auth-messages';
 import { todayInBerlin } from '@/lib/berlin-day';
 import type { Overview } from '@/lib/dashboard-reads';
 import { ownedBankAccounts } from '@/lib/owned-bank-accounts';
+import { spendingAccounts } from '@/lib/spending-accounts';
 import { coverage } from '@/lib/spending-coverage';
 import { periodRange } from '@/lib/spending-periods';
 import { cn } from '@/lib/utils';
@@ -51,14 +52,14 @@ interface MonthSpendingProps extends MonthSpendingCardProps {
 function MonthSpending({ overview, options, step }: MonthSpendingProps) {
   const today = todayInBerlin();
   const range = periodRange({ kind: 'month', month: today.slice(0, 7) }, today);
-  const accounts = ownedBankAccounts(overview);
+  const accounts = spendingAccounts(ownedBankAccounts(overview));
   const { figures, period, description, error, retry } = usePeriodSpending({ accounts, range, today, options, currency: null });
   if (figures === undefined) {
     return <CardFrame description={null}>{error === null ? <Loading step={step} /> : <Failure error={error} onRetry={retry} />}</CardFrame>;
   }
 
   const { shape, categories } = figures;
-  const covered = coverage(accounts, range, today);
+  const covered = coverage(accounts.counted, range, today);
   if (shape === null || (shape.slices.length === 0 && shape.income.length === 0)) {
     return (
       <CardFrame description={description}>
