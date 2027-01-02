@@ -52,7 +52,7 @@ export function NetWorthCard({ options, overview, stale, step }: NetWorthCardPro
   return (
     <GridCard
       labelledBy={headingId}
-      busy={stale || (withHistory && history.isPlaceholderData)}
+      busy={stale || history.isPlaceholderData}
       header={
         <CardHeader>
           <h2 id={headingId} className="text-base leading-snug font-semibold">

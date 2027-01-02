@@ -187,6 +187,23 @@ for (const { name, investments, liabilities } of [
   });
 }
 
+test('a net worth without a balance is not busy with the history of the one before', async ({ page }) => {
+  const answers = gate();
+  const changed = ({ query }: MockRequest) => query.investments === 'false';
+  const { netWorth } = fixtureOverview;
+  await openDashboard(page, {
+    ...dashboardViews(),
+    'GET /api/overview': (request) =>
+      ok(changed(request) ? { ...fixtureOverview, netWorth: { ...netWorth, totals: [] } } : fixtureOverview),
+    'GET /api/net-worth/history': answers.hold(changed, () => ok(fixtureNetWorthHistory)),
+  });
+  await option(page, 'Count investments').click();
+  await expect(netWorthCard(page).getByText('No balance yet.')).toBeVisible();
+  await expect.poll(answers.held).toBe(1);
+  await isSettled(netWorthCard(page));
+  answers.release();
+});
+
 test('History keeps the chart until the new answer arrives', async ({ page }) => {
   const answers = gate();
   const longer = ({ query }: MockRequest) => query.months === '24';

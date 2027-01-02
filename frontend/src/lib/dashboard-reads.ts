@@ -100,12 +100,15 @@ export function useCashBalance(month: string, accounts: readonly string[] | null
   });
 }
 
-/** The net worth at each of the last `months` month ends and today; `enabled` `false` holds the read back. */
+/**
+ * The net worth at each of the last `months` month ends and today; `enabled` `false` holds the read back, and then no
+ * previous answer stands in for it.
+ */
 export function useNetWorthHistory(months: HistoryMonths, options: CountedBuckets, enabled = true) {
   return useQuery({
     queryKey: [...netWorthHistoryQueryKey, months, options.investments, options.liabilities],
     enabled,
-    placeholderData: keepPreviousData,
+    ...(enabled ? { placeholderData: keepPreviousData } : {}),
     queryFn: async () => {
       const response = await api.api['net-worth'].history.$get({ query: { months: String(months), ...bucketQuery(options) } });
       if (response.status !== 200) throw await apiError(response);
