@@ -141,7 +141,7 @@ test.describe('full names', () => {
     expect(await restUntilShown(page, switcher.getByText('Alpha Everyday Account'), `Alpha Everyday Account${tail}`)).toBeGreaterThan(900);
   });
 
-  test('names in a menu, a list, a map tile and the edit bar have the tooltip too', async ({ page }) => {
+  test('names in a menu, a list, a flow label, a map tile and the edit bar have the tooltip too', async ({ page }) => {
     await openPage(page, '/categories', withLongNames(pageApi()));
     const menu = page.getByRole('menu');
     await page.getByRole('button', { name: /^Account menu/ }).click();
@@ -153,6 +153,9 @@ test.describe('full names', () => {
     await expect(tooltip(page)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
+
+    const flowLabel = page.locator('[data-flow-node=right] [data-slot="full-text"]').filter({ hasText: 'Groceries' });
+    await restUntilShown(page, flowLabel, `Groceries${tail}`);
 
     await page.getByRole('tab', { name: 'Map' }).click();
     const tile = page.locator('foreignObject [data-slot="full-text"]').filter({ hasText: 'Groceries' });

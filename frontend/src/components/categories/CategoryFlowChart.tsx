@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sankey, type SankeyLinkProps, type SankeyNodeProps, useChartWidth } from 'recharts';
+import { FullText } from '@/components/FullText';
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { useShownAmount } from '@/lib/shown-amount';
 import type { Flow, FlowNode } from '@/lib/spending-flow';
@@ -206,7 +207,8 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
   const centre = y + height / 2;
   const label = (
     <>
-      <span className="min-w-0 truncate font-medium">{node.label}</span>
+      {/* Takes the pointer, unlike the rest of the label, so a cut-off name can show its tooltip. */}
+      <FullText className="pointer-events-auto font-medium">{node.label}</FullText>
       <span className="shrink-0 text-muted-foreground tabular-nums @max-2xl/card:hidden">{amount}</span>
     </>
   );
