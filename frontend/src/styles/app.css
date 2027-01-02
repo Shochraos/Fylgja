@@ -35,6 +35,9 @@
   --category-l: 0.63;
   --category-l-swing: 0.09;
   --category-c: 0.12;
+
+  /* The thin line around an area in an exact category colour, so that a light colour stands out from a light card. */
+  --category-outline: #000;
 }
 
 .dark {
@@ -575,6 +578,7 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-subtle: var(--warning-subtle);
   --color-destructive-subtle: var(--destructive-subtle);
+  --color-category-outline: var(--category-outline);
 }
 
 /* The viewport's height below the 56 px (`h-14`) sticky page header: the docked page panel's height. */
@@ -639,6 +643,25 @@
     oklch(calc(var(--category-l) + var(--category-l-swing) * cos(260deg)) var(--category-c) 345),
     oklch(calc(var(--category-l) + var(--category-l-swing) * cos(275deg)) var(--category-c) 360)
   );
+}
+
+/* The colour picker (ColourPicker.tsx, ColourWheel.tsx). The wheel holds every HSV hue and saturation at full brightness:
+   the hue clockwise from red at the top, with white laid over it towards the centre. The scale runs from black to the
+   chosen hue and saturation at full brightness. Handles and marks are black and white, so they show on every colour. */
+@utility colour-wheel {
+  background-image:
+    radial-gradient(closest-side, #fff, rgb(255 255 255 / 0)), conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+@utility brightness-scale {
+  background-image: linear-gradient(to right, #000, var(--brightest-colour));
+}
+@utility colour-handle {
+  border: 2px solid #fff;
+  outline: 1px solid var(--category-outline);
+}
+@utility colour-mark {
+  border: 1px solid var(--category-outline);
+  background-color: #fff;
 }
 
 @layer base {
