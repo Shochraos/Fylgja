@@ -7,7 +7,7 @@ This guide holds the design rules of the web app: the shell, the breakpoints, ho
 | Route | Page | Right panel |
 | --- | --- | --- |
 | `/` | Dashboard. A page load at `/` opens the account's start page instead when that is Categories or Forecast. | Layout, trend and net worth options |
-| `/categories` | Categories | Layout, category manager, automatic categories, chart options |
+| `/categories` | Categories | Layout, category manager, automatic categories, chart option |
 | `/forecast` | Forecast | Layout, horizon, spending basis, assumptions, monthly payments, planned events |
 | `/goals` | Goals | none |
 | `/settings/profile`, `/settings/site`, `/settings/banks` | Settings, one tab each. `/settings` redirects to `/settings/profile`. | none |
@@ -67,7 +67,7 @@ The width of a card controls what the card shows:
 
 With `pointer: coarse`, buttons other than links, inputs, select triggers, tabs, toggle items, menu items and sidebar items grow to a 44px target. Checkboxes and switches keep their size and get a hit area of that size. One control misses the rule today: the button that sorts the transactions table by date.
 
-Wrap a name or a bank text that can be cut off in `FullText`, inside `ItemTitle` and `SelectTrigger` too. Do not use `truncate`, `line-clamp` or a `title` attribute for one. Text that wraps needs nothing, and the nodes of the Flow chart keep the chart's own tooltip.
+Wrap a name or a bank text that can be cut off in `FullText`, inside `ItemTitle` and `SelectTrigger` too. Do not use `truncate`, `line-clamp` or a `title` attribute for one. Text that wraps needs nothing. In the Flow chart only the names are `FullText`; the nodes and bands keep the chart's own tooltip.
 
 ### Cards of a set height
 
