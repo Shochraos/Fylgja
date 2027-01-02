@@ -129,6 +129,7 @@ const monthOf = (income: bigint, spending: bigint, nets: Readonly<Record<string,
   } satisfies SpendingResponse);
 
 const node = (card: Locator, label: string) => tabPanel(card, 'Flow').locator(`[data-flow-node][data-label="${label}"]`);
+const nodeLabel = (card: Locator, label: string) => tabPanel(card, 'Flow').locator(`[data-flow-label][data-label="${label}"]`);
 
 test.describe('spending flow', () => {
   test('the Flow tab follows Map and shows income, a savings account, spending and what was left over', async ({ page }) => {
@@ -153,11 +154,11 @@ test.describe('spending flow', () => {
     );
     expect(await sideNames(card, 'left')).toEqual(['Uncategorized', 'From Alpha Savings Account']);
     expect(await sideNames(card, 'middle')).toEqual(['Total']);
-    await expect(node(card, 'Total')).toContainText(euros(income + 50_000n));
+    await expect(nodeLabel(card, 'Total')).toContainText(euros(income + 50_000n));
     // The spending side is Share's slices in Share's order, then what was left over.
     expect(await sideNames(card, 'right')).toEqual([...share, 'Left over']);
     // A wide card names each node's amount beside it.
-    await expect(node(card, 'Left over')).toContainText(euros(left));
+    await expect(nodeLabel(card, 'Left over')).toContainText(euros(left));
 
     await node(card, 'Left over').locator('rect').first().hover();
     const tooltip = tabPanel(card, 'Flow').locator('.recharts-tooltip-wrapper');
@@ -204,7 +205,7 @@ test.describe('spending flow', () => {
     await card.getByRole('combobox', { name: 'Currency: EUR' }).click();
     await page.getByRole('option', { name: 'CHF' }).click();
     await card.getByRole('tab', { name: 'Flow' }).click();
-    await expect(node(card, 'Left on Girokonto')).toContainText(formatAmount('100', 'CHF', locale));
+    await expect(nodeLabel(card, 'Left on Girokonto')).toContainText(formatAmount('100', 'CHF', locale));
   });
 
   test('a currency with only uncategorised income can be chosen beside the spending in another', async ({ page }) => {
@@ -223,7 +224,7 @@ test.describe('spending flow', () => {
     const card = chartsCard(page);
     await card.getByRole('combobox', { name: 'Currency: EUR' }).click();
     await page.getByRole('option', { name: 'CHF' }).click();
-    await expect(node(card, 'Left on Girokonto')).toContainText(formatAmount('2500', 'CHF', locale));
+    await expect(nodeLabel(card, 'Left on Girokonto')).toContainText(formatAmount('2500', 'CHF', locale));
   });
 
   test('one savings account gives and another takes in the same month', async ({ page }) => {
@@ -238,7 +239,7 @@ test.describe('spending flow', () => {
       'aria-label',
       `Income ${euros(100_000n)}, spending ${euros(60_000n)}, from Rainy day ${euros(20_000n)}, to Holiday ${euros(1_000n)}, left on Girokonto ${euros(59_000n)}`,
     );
-    await expect(node(card, 'Total')).toContainText(euros(120_000n));
+    await expect(nodeLabel(card, 'Total')).toContainText(euros(120_000n));
   });
 
   test('transfers with an account that Fylgja does not read go to other accounts, and the balance covers the rest', async ({ page }) => {
@@ -254,14 +255,14 @@ test.describe('spending flow', () => {
     await card.getByRole('tab', { name: 'Flow' }).click();
     await expect.poll(() => sideNames(card, 'left')).toEqual(['Uncategorized', 'From Girokonto balance']);
     expect(await sideNames(card, 'right')).toEqual(['Groceries', 'To other accounts']);
-    await expect(node(card, 'From Girokonto balance')).toContainText(euros(80_000n));
+    await expect(nodeLabel(card, 'From Girokonto balance')).toContainText(euros(80_000n));
 
     net = 90_000n;
     await page.reload();
     await card.getByRole('tab', { name: 'Flow' }).click();
     await expect.poll(() => sideNames(card, 'left')).toEqual(['Uncategorized', 'From other accounts']);
     expect(await sideNames(card, 'right')).toEqual(['Groceries', 'Left on Girokonto']);
-    await expect(node(card, 'Left on Girokonto')).toContainText(euros(40_000n));
+    await expect(nodeLabel(card, 'Left on Girokonto')).toContainText(euros(40_000n));
   });
 
   test('a user with only savings accounts keeps the figures of all of them', async ({ page }) => {
@@ -322,8 +323,8 @@ test.describe('spending flow', () => {
     await card.getByRole('tab', { name: 'Flow' }).click();
     await expect(flowImage(card)).toBeVisible();
     const flow = await tabPanel(card, 'Flow')
-      .locator('[data-flow-node="right"]')
-      .evaluateAll((nodes) => nodes.map((element) => [...element.querySelectorAll('span')].map((span) => span.textContent).join(' ')));
+      .locator('[data-flow-label="right"]')
+      .evaluateAll((labels) => labels.map((element) => [...element.querySelectorAll('span')].map((span) => span.textContent).join(' ')));
     expect(flow.slice(0, share.length)).toEqual(share);
     await card.getByRole('tab', { name: 'Map' }).click();
     await expect(tabPanel(card, 'Map').getByRole('img').first()).toHaveAttribute('aria-label', new RegExp(`Total ${euros(spent)}`));
@@ -404,7 +405,7 @@ test.describe('spending flow', () => {
     await expect(panel).not.toContainText(/\d/);
     const tooltip = panel.locator('.recharts-tooltip-wrapper');
     for (const label of ['From Alpha Savings Account', 'Left over']) {
-      await expect(node(card, label)).toContainText('••••');
+      await expect(nodeLabel(card, label)).toContainText('••••');
       await node(card, label).locator('rect').first().hover();
       await expect(tooltip).toContainText(label);
       await expect(tooltip).toContainText('••••');
@@ -418,12 +419,12 @@ test.describe('spending flow', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     for (const label of ['From Alpha Savings Account', 'Left over']) {
-      const name = node(card, label).getByText(label, { exact: true });
+      const name = nodeLabel(card, label).getByText(label, { exact: true });
       await expect(name).toBeVisible();
       const [box, chart] = await laidOut(name, flowImage(card));
       expect(box.x).toBeGreaterThanOrEqual(chart.x);
       expect(box.x + box.width).toBeLessThanOrEqual(chart.x + chart.width);
     }
-    await expect(node(card, 'Left over').getByText(euros(income - spent + 50_000n), { exact: true })).toBeHidden();
+    await expect(nodeLabel(card, 'Left over').getByText(euros(income - spent + 50_000n), { exact: true })).toBeHidden();
   });
 });

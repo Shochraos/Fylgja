@@ -172,8 +172,16 @@ test.describe('full names', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
 
-    const flowLabel = page.locator('[data-flow-node=right] [data-slot="full-text"]').filter({ hasText: 'Groceries' });
+    const flowLabel = page.locator('[data-flow-label=right] [data-slot="full-text"]').filter({ hasText: 'Groceries' });
+    const chartTip = page.locator('.recharts-tooltip-wrapper');
     await restUntilShown(page, flowLabel, `Groceries${tail}`);
+    // The chart's own tooltip names the nodes and the bands, never a name that the pointer is on.
+    await expect(chartTip).toBeHidden();
+    await page.locator('[data-flow-node=right][data-label^=Groceries] > rect').hover();
+    await expect(chartTip).toContainText(`Groceries${tail}`);
+    await expect(tooltip(page)).toHaveCount(0);
+    await flowLabel.hover();
+    await expect(chartTip).toBeHidden();
 
     await page.getByRole('tab', { name: 'Map' }).click();
     const tile = page.locator('foreignObject [data-slot="full-text"]').filter({ hasText: 'Groceries' });

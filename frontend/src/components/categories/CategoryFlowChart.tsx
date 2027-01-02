@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Sankey, type SankeyLinkProps, type SankeyNodeProps, useChartWidth } from 'recharts';
+import { type LabelProps, Sankey, type SankeyLinkProps, type SankeyNodeProps, useChartWidth } from 'recharts';
 import { FullText } from '@/components/FullText';
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart';
 import { useShownAmount } from '@/lib/shown-amount';
@@ -159,10 +159,10 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
           accessibilityLayer={false}
           node={(props: SankeyNodeProps) => {
             const node = nodes[props.index];
-            return node === undefined ? null : (
-              <FlowNodeShape {...props} node={node} amount={amount(node.minor)} labelled={props.height + nodePadding >= lineHeight} />
-            );
+            return node === undefined ? null : <FlowNodeShape {...props} node={node} />;
           }}
+          // Beside the nodes, not in them: the chart counts all that a node holds as the node, and shows its tooltip there.
+          label={<FlowNodeLabel nodes={nodes} nodePadding={nodePadding} amount={amount} />}
           link={(props: SankeyLinkProps) => {
             const outer = props.index < middle ? props.index : middle + 1 + (props.index - middle);
             return <FlowLinkShape {...props} colour={`var(--color-${seriesKey(outer)})`} />;
@@ -190,29 +190,14 @@ export function CategoryFlowChart({ flow, currency, step }: CategoryFlowChartPro
 
 interface FlowNodeShapeProps extends SankeyNodeProps {
   readonly node: FlowNode;
-  /** The node's amount as shown: formatted, or masked. */
-  readonly amount: string;
-  /** Whether the node's slot is tall enough for its label. */
-  readonly labelled: boolean;
 }
 
-/** A node's bar and its label beside it, towards the middle; Total's label sits above it. */
-function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: FlowNodeShapeProps) {
-  const chartWidth = useChartWidth() ?? 0;
-  const middleX = (chartWidth - nodeWidth) / 2;
+/** A node's bar. */
+function FlowNodeShape({ x, y, width, height, index, node }: FlowNodeShapeProps) {
   const paint = nodePaint(node, index);
   const outlined = node.kind === 'category' && outlineFits(height);
   // The outline stays inside the node, because the chart's edge would cut off half of it.
   const inset = outlined ? 0.5 : 0;
-  const centre = y + height / 2;
-  const label = (
-    <>
-      {/* Takes the pointer, unlike the rest of the label, so a cut-off name can show its tooltip. */}
-      <FullText className="pointer-events-auto font-medium">{node.label}</FullText>
-      <span className="shrink-0 text-muted-foreground tabular-nums @max-2xl/card:hidden">{amount}</span>
-    </>
-  );
-  const labelWidth = Math.max(0, middleX - nodeWidth - 2 * gap);
   return (
     <g data-flow-node={node.side} data-label={node.label}>
       <rect
@@ -224,6 +209,35 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
         {...paint}
         {...(node.kind === 'category' && !outlined ? { stroke: 'none' } : {})}
       />
+    </g>
+  );
+}
+
+/** `viewBox` is the node's bar and `index` its place among `nodes`; the chart adds both. */
+interface FlowNodeLabelProps extends Pick<LabelProps, 'viewBox' | 'index'> {
+  readonly nodes: readonly FlowNode[];
+  readonly nodePadding: number;
+  /** An amount as shown: formatted, or masked. */
+  readonly amount: (minor: bigint) => string;
+}
+
+/** A node's label beside its bar, towards the middle; Total's sits above it. A node whose slot is too low has none. */
+function FlowNodeLabel({ viewBox, index, nodes, nodePadding, amount }: FlowNodeLabelProps) {
+  const chartWidth = useChartWidth() ?? 0;
+  const node = index === undefined ? undefined : nodes[index];
+  if (node === undefined || viewBox === undefined || !('height' in viewBox)) return null;
+  const { x, y, width, height } = viewBox;
+  if (node.side !== 'middle' && height + nodePadding < lineHeight) return null;
+  const label = (
+    <>
+      {/* Takes the pointer, unlike the rest of the label, so a cut-off name can show its tooltip. */}
+      <FullText className="pointer-events-auto font-medium">{node.label}</FullText>
+      <span className="shrink-0 text-muted-foreground tabular-nums @max-2xl/card:hidden">{amount(node.minor)}</span>
+    </>
+  );
+  const sideWidth = Math.max(0, (chartWidth - nodeWidth) / 2 - nodeWidth - 2 * gap);
+  return (
+    <g data-flow-label={node.side} data-label={node.label}>
       {node.side === 'middle' ? (
         <foreignObject
           x={Math.max(0, x + width / 2 - 96)}
@@ -234,17 +248,17 @@ function FlowNodeShape({ x, y, width, height, index, node, amount, labelled }: F
         >
           <div className="flex justify-center gap-1.5 text-xs leading-4 text-foreground">{label}</div>
         </foreignObject>
-      ) : labelled ? (
+      ) : (
         <foreignObject
-          x={node.side === 'left' ? x + width + gap : x - gap - labelWidth}
-          y={centre - lineHeight / 2}
-          width={labelWidth}
+          x={node.side === 'left' ? x + width + gap : x - gap - sideWidth}
+          y={y + height / 2 - lineHeight / 2}
+          width={sideWidth}
           height={lineHeight}
           className="pointer-events-none"
         >
           <div className={cn('flex gap-1.5 text-xs leading-4 text-foreground', node.side === 'right' && 'justify-end')}>{label}</div>
         </foreignObject>
-      ) : null}
+      )}
     </g>
   );
 }
