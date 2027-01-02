@@ -107,7 +107,7 @@ function currentMonth(cash: CashBalance, last: KnownDay, previousEnd: string | n
   const sameDay = cash.previousDays[Math.min(Number(headlineDay.slice(8)), cash.previousDays.length) - 1];
   const versusAmount = sameDay === undefined ? null : difference(headline.amountMinor, sameDay.amountMinor);
   const syncedThrough = last.day < dayBefore(today) ? last.day : null;
-  // Today's column draws the headline, so a month is unchanged only when the headline also equals the last read day.
+  // The days through today draw the headline, so a month is unchanged only when the headline also equals the last read day.
   const unchanged = isUnchanged(cash.days, last.day, previousEnd) && headline.amountMinor === last.amountMinor;
   const state = syncedThrough !== null ? 'syncedThrough' : unchanged ? 'unchanged' : 'normal';
   return {
@@ -122,28 +122,35 @@ function currentMonth(cash: CashBalance, last: KnownDay, previousEnd: string | n
 }
 
 /**
- * The days the chart draws: `cash.days` with today's balance taken from `current`, as the headline does. Reads end
- * yesterday, so `GET /api/cash-balance` has no figure for today; the days between the last read and today stay
- * unknown. Past months have no today and come back unchanged.
+ * The last day a sync has read, as far as it carries the month of `cash`; `undefined` for a month without one. Reads
+ * end yesterday, so at the start of the current month no day of it is read yet: when the month before was read to its
+ * end, the balance follows on from that day. An older read leaves the month not synced.
+ */
+function lastReadDay(cash: CashBalance, today: string): KnownDay | undefined {
+  const inMonth = cash.days.filter(isKnown).at(-1);
+  if (inMonth !== undefined || cash.current === null || cash.month !== today.slice(0, 7)) return inMonth;
+  const previousLast = cash.previousDays.at(-1);
+  return previousLast !== undefined && isKnown(previousLast) ? previousLast : undefined;
+}
+
+/**
+ * The days the chart draws: `cash.days`, and in the current month every day after the last read day through today at
+ * the balance of `current`, which the headline shows too. Days before the first read stay unknown, and so do the days
+ * of a past month that no sync has read.
  */
 export function chartDays(cash: CashBalance, today: string): CashBalance['days'] {
   const { current } = cash;
-  if (current === null) return cash.days;
-  return cash.days.map((entry) =>
-    entry.day === today && entry.amountMinor === null ? { day: today, amountMinor: current.amountMinor } : entry,
-  );
+  const last = lastReadDay(cash, today);
+  if (current === null || last === undefined || cash.month !== today.slice(0, 7)) return cash.days;
+  return cash.days.map((entry) => (entry.day > last.day && entry.day <= today ? { ...entry, amountMinor: current.amountMinor } : entry));
 }
 
 /** The trend of the month `cash` answers, seen on `today` (Europe/Berlin, `YYYY-MM-DD`). */
 export function monthTrend(cash: CashBalance, today: string): MonthTrend {
   if (cash.currency === null) return { ...noFigures, state: 'noAccounts' };
   const isCurrent = cash.month === today.slice(0, 7);
-  const previousLast = cash.previousDays.at(-1);
-  const previousEnd = previousLast?.amountMinor ?? null;
-  // Reads end yesterday, so on the 1st the current month has no read day yet: when the month before was read to its
-  // end, the balance follows on from that day. An older read leaves the month not synced.
-  const followsOn = isCurrent && cash.current !== null && previousLast !== undefined && isKnown(previousLast) ? previousLast : undefined;
-  const last = cash.days.filter(isKnown).at(-1) ?? followsOn;
+  const previousEnd = cash.previousDays.at(-1)?.amountMinor ?? null;
+  const last = lastReadDay(cash, today);
   if (last === undefined) return { ...noFigures, state: 'notSynced' };
   return isCurrent ? currentMonth(cash, last, previousEnd, today) : pastMonth(cash, last, previousEnd);
 }

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { messageFor } from '../src/lib/auth-messages';
-import { formatAmount, formatRelative } from '../src/lib/format';
+import { formatAmount, formatDay, formatRelative } from '../src/lib/format';
 import type { DashboardViewOptions } from '../src/lib/view-options';
 import { bankApi, newLoginId } from './support/bank-api';
 import {
@@ -474,28 +474,86 @@ test.describe('month trend', () => {
     await expect(tooltip).toContainText(`Balance${euros(todayBalance)}`);
   });
 
-  test('synced through an earlier day, the chart leaves the unknown days empty and still starts the projection today', async ({ page }) => {
-    const cash = fixtureCashBalance('2026-12', '2026-12-10');
-    await mockApi(page, { 'GET /api/cash-balance': cashBalance(() => ({ ...cash })).handler, ...forecastReads().handlers });
+  /** Points at the column `daysBeforeToday` left of today's in the chart of `card`, and answers its tooltip. */
+  async function pointAtColumn(page: Page, card: Locator, daysBeforeToday: number): Promise<Locator> {
+    const [cell, plot] = await laidOut(card.locator('li[aria-current="date"]'), chart(card));
+    await page.mouse.move(cell.x - daysBeforeToday * cell.width + cell.width / 4, plot.y + plot.height / 3);
+    return card.locator('.recharts-tooltip-wrapper');
+  }
+
+  for (const { name, seenOn, synced, filled } of [
+    { name: 'yesterday', seenOn: '2026-12-15', synced: '2026-12-14', filled: ['2026-12-14', '2026-12-15'] },
+    {
+      name: 'three days ago',
+      seenOn: '2026-12-15',
+      synced: '2026-12-12',
+      filled: ['2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15'],
+    },
+    {
+      name: 'on 1 January, seen on the 3rd',
+      seenOn: '2027-01-03',
+      synced: '2027-01-01',
+      filled: ['2027-01-01', '2027-01-02', '2027-01-03'],
+    },
+  ]) {
+    test(`after a last sync ${name}, every day since holds the headline balance`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date(`${seenOn}T10:00:00Z`));
+      const cash = fixtureCashBalance(seenOn.slice(0, 7), synced);
+      await mockApi(page, {
+        'GET /api/cash-balance': cashBalance((month) => fixtureCashBalance(month, synced)).handler,
+        ...forecastReads(
+          (month) => fixtureForecastDays(month, seenOn),
+          () => fixtureForecastUpcoming(seenOn),
+        ).handlers,
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('/');
+
+      const card = trendCard(page);
+      const current = euros(cash.current?.amountMinor ?? '');
+      const lastRead = [...cash.previousDays, ...cash.days].filter(({ amountMinor }) => amountMinor !== null).at(-1)?.day ?? '';
+      // The card still says how old the figure is.
+      await expect(card.getByText(`Synced through ${formatDay(lastRead, locale, seenOn)}.`)).toBeVisible();
+      await expect(card.getByText(`as of ${day(synced)}`)).toBeVisible();
+      await expect(card.getByText(`Today ${current}`, { exact: true })).toBeVisible();
+      for (const [index, iso] of filled.entries()) {
+        const tooltip = await pointAtColumn(page, card, filled.length - 1 - index);
+        await expect(tooltip).toContainText(day(iso));
+        await expect(tooltip).toContainText(`Balance${current}`);
+      }
+      const [dashed, cell] = await laidOut(projectionLine(card), card.locator('li[aria-current="date"]'));
+      expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
+    });
+  }
+
+  test('days before the first read and the unread end of a past month stay empty', async ({ page }) => {
+    /** The fixture's month with only the days from 5 November through 20 November and from 5 December on read. */
+    const partlyRead = (month: string): CashBalanceResponse => {
+      const cash = fixtureCashBalance(month, '2026-12-12');
+      const read = (iso: string) => iso >= '2026-12-05' || (iso >= '2026-11-05' && iso <= '2026-11-20');
+      const keep = (days: CashBalanceResponse['days']) => days.map((entry) => (read(entry.day) ? entry : { ...entry, amountMinor: null }));
+      return { ...cash, days: keep(cash.days), previousDays: keep(cash.previousDays) };
+    };
+    await mockApi(page, { 'GET /api/cash-balance': cashBalance(partlyRead).handler, ...forecastReads().handlers });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
     const card = trendCard(page);
-    const current = cash.current?.amountMinor ?? '';
-    await expect(card.getByText(`Synced through ${day('2026-12-09')}.`)).toBeVisible();
-    await expect(card.getByText(`Today ${euros(current)}`, { exact: true })).toBeVisible();
-    const [dashed, cell, plot] = await laidOut(projectionLine(card), card.locator('li[aria-current="date"]'), chart(card));
-    expect(Math.abs(dashed.x - cell.x)).toBeLessThanOrEqual(2);
+    /** The left and right edge of the balance line, in columns of the day ruler. */
+    const drawnColumns = async () => {
+      const [first] = await laidOut(card.locator('ol li, ul li').filter({ hasText: /^1$/ }).first());
+      const edges = await card.locator('[data-series="balance"]').evaluateAll((parts) => {
+        const boxes = parts.map((part) => part.getBoundingClientRect());
+        return [Math.min(...boxes.map(({ left }) => left)), Math.max(...boxes.map(({ right }) => right))];
+      });
+      return edges.map((edge) => Math.round((edge - first.x) / first.width));
+    };
+    await expect(chart(card)).toBeVisible();
+    await expect.poll(drawnColumns).toEqual([4, 15]);
 
-    // 9 December is the last read day; 12 December lies between it and today (the 15th), so its balance is unknown.
-    const column = (daysBeforeToday: number) => cell.x - daysBeforeToday * cell.width + cell.width / 4;
-    const tooltip = card.locator('.recharts-tooltip-wrapper');
-    await page.mouse.move(column(6), plot.y + plot.height / 3);
-    await expect(tooltip).toContainText(day('2026-12-09'));
-    await expect(tooltip).toContainText('Balance');
-    await page.mouse.move(column(3), plot.y + plot.height / 3);
-    await expect(tooltip).not.toContainText(day('2026-12-09'));
-    await expect(tooltip).not.toContainText('Balance');
+    await previousMonth(card).click();
+    await expect(card.getByRole('heading', { name: 'Cash balance in November 2026' })).toBeAttached();
+    await expect.poll(drawnColumns).toEqual([4, 20]);
   });
 
   test("on the 1st, before any read day of the month, today's column still draws the headline balance", async ({ page }) => {

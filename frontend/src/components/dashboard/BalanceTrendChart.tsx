@@ -12,8 +12,9 @@ import { IncomeMarker, LowMarker, TodayMarker } from './TrendMarkers';
 
 // The month trend's stepped balance chart over its day ruler. Day d fills the
 // column between x = d - 1 and x = d: a step starts at its left edge and holds
-// until the next day's. Unknown days, and days after today, draw nothing; the
-// dashed projection starts on today's step and runs to the month end.
+// until the next day's. Days without a balance, such as those before the first
+// read, and days after today draw nothing; the dashed projection starts on
+// today's step and runs to the month end.
 // Coordinates are whole minor units (`Number(amountMinor)`); every amount
 // shown is formatted from the minor-unit string, or masked.
 
