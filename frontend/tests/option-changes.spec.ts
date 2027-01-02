@@ -17,6 +17,7 @@ import {
   fixtureSharedGroup,
   type OverviewResponse,
 } from './support/fixtures';
+import { gridAtRest } from './support/grid-at-rest';
 import { fixtureDefaultLayouts, type MockApi, type MockHandler, type MockReply, type MockRequest, mockApi } from './support/mock-api';
 
 // A change of a page option on the dashboard while its answers are held: every
@@ -186,6 +187,31 @@ for (const { name, investments, liabilities } of [
     await isSettled(card(page, 'Banks and accounts'));
   });
 }
+
+test('Edit layout keeps the height of a card that is busy with its previous figures', async ({ page }) => {
+  const answers = gate();
+  const changed = ({ query }: MockRequest) => query.investments === 'false';
+  // An account and a depot alone are lower than a new card, whose height a card takes that still loads.
+  const [bank] = fixtureOverview.banks;
+  if (bank === undefined) throw new Error('The fixture overview has a bank.');
+  const items = bank.items.filter((item) => item.kind === 'depot' || item.id === everyday.id);
+  const overview = { ...fixtureOverview, banks: [{ ...bank, items }], shared: [] };
+  await openDashboard(page, { ...dashboardViews(), 'GET /api/overview': answers.hold(changed, () => ok(overview)) });
+  const banks = card(page, 'Banks and accounts');
+  const height = () => banks.evaluate((element) => element.getBoundingClientRect().height);
+  const before = await height();
+
+  await option(page, 'Count investments').click();
+  await expect.poll(answers.held).toBe(1);
+  await isBusy(banks);
+  await panel(page).getByRole('button', { name: 'Edit layout' }).click();
+  await expect(main(page).getByRole('region', { name: 'Editing layout' })).toBeVisible();
+  await gridAtRest(page);
+  await isBusy(banks);
+  // To the next row of the grid, which is 32 px.
+  expect(await height()).toBe(Math.ceil(before / 32) * 32);
+  answers.release();
+});
 
 test('a net worth without a balance is not busy with the history of the one before', async ({ page }) => {
   const answers = gate();
